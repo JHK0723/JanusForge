@@ -1,4 +1,9 @@
 # Core ML Execution
+
+# NOTE:
+# Install torch & torchvision using CUDA index URL
+# pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+
 torch==2.2.1
 torchvision==0.17.1
 
