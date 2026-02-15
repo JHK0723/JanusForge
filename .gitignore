@@ -1,0 +1,143 @@
+# ===============================
+# PYTHON
+# ===============================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.pyd
+*.pyo
+.Python
+build/
+dist/
+.eggs/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual Environments
+venv/
+env/
+ENV/
+.venv/
+.python-version
+
+# ===============================
+# ENV & SECRETS
+# ===============================
+.env
+.env.*
+*.env
+*.key
+*.pem
+secrets.json
+config.json
+
+# Supabase local config (if used)
+.supabase/
+
+# ===============================
+# DATABASE
+# ===============================
+*.db
+*.sqlite3
+*.sqlite
+dump.sql
+
+# ===============================
+# LOGS
+# ===============================
+logs/
+*.log
+*.out
+*.err
+
+# ===============================
+# DATASETS & TRAINING FILES
+# ===============================
+data/
+datasets/
+temp/
+temp/*
+temp/**
+downloads/
+*.zip
+*.tar.gz
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.h5
+
+# Optuna study artifacts
+optuna_studies/
+optuna_trials/
+
+# ===============================
+# MODEL CHECKPOINTS
+# ===============================
+checkpoints/
+models/
+saved_models/
+*.model
+
+# ===============================
+# JUPYTER
+# ===============================
+.ipynb_checkpoints/
+*.ipynb
+
+# ===============================
+# FLET BUILD FILES
+# ===============================
+.build/
+.flet/
+dist/
+app/build/
+app/dist/
+
+# ===============================
+# NODE (if dashboard/frontend added later)
+# ===============================
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+
+# ===============================
+# IDE / EDITOR
+# ===============================
+.vscode/
+.idea/
+*.swp
+*.swo
+*.swn
+*.bak
+
+# ===============================
+# OS FILES
+# ===============================
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ===============================
+# DOCKER (if added later)
+# ===============================
+docker-compose.override.yml
+*.pid
+
+# ===============================
+# TEST / CACHE
+# ===============================
+.pytest_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# ===============================
+# RENDER DEPLOY
+# ===============================
+.render/
