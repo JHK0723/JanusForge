@@ -1,0 +1,28 @@
+# Core ML Execution
+torch==2.2.1
+torchvision==0.17.1
+
+# Hyperparameter Optimization (Distributed coordination)
+optuna==3.6.1
+
+# Database + Distributed State (Supabase/PostgreSQL)
+supabase==2.4.5
+psycopg2-binary==2.9.9
+SQLAlchemy==2.0.29
+
+# Dataset Download (Google Drive)
+gdown==5.1.0
+
+# Environment Variables
+python-dotenv==1.0.1
+
+# System Monitoring / Hardware Detection
+psutil==5.9.8
+
+# Scientific stack (needed for many ML scripts)
+numpy==1.26.4
+pandas==2.2.1
+scikit-learn==1.4.1.post1
+
+# HTTP support (safe dependency for APIs)
+requests==2.31.0
