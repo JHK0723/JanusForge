@@ -15,6 +15,9 @@ dist/
 .installed.cfg
 *.egg
 
+# Ignore runtime workspace data
+Engine/tests/workspace/
+
 # Virtual Environments
 venv/
 env/
