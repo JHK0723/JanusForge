@@ -1,10 +1,17 @@
 import os
+from dotenv import load_dotenv
 from supabase import create_client
+from pathlib import Path
 
-supabase=create_client(
+env_path = Path(__file__).resolve().parents[1] / ".env"
+load_dotenv(dotenv_path=env_path)
+
+
+supabase = create_client(
     os.getenv("SUPABASE_URL"),
     os.getenv("SUPABASE_KEY")
 )
+
 
 def fetch_jobs():
     return supabase.table("jobs").select("*").neq("status","COMPLETED").execute().data
