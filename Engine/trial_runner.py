@@ -35,13 +35,13 @@ if not env_loaded:
 # ------------------------------------------------------
 # DATABASE CONNECTION (Supabase PostgreSQL)
 # ------------------------------------------------------
-DB = os.getenv("SUPABASE_URI")
+DB = os.getenv("SUPABASE_URI")   # keep your naming
 
-print("[DB] DATABASE_URL =", DB)
+print("[DB] SUPABASE_URI =", DB)
 
 if not DB:
     raise Exception(
-        "[DB ERROR] DATABASE_URL missing.\n"
+        "[DB ERROR] SUPABASE_URI missing.\n"
         "Add PostgreSQL connection string to .env"
     )
 
@@ -55,7 +55,6 @@ def run_trials(job_id: str, code: str, workspace: str):
 
     print(f"[WORKER] Connecting to study: {study_name}")
 
-    # Create or join distributed study
     study = optuna.create_study(
         study_name=study_name,
         storage=DB,
@@ -81,9 +80,6 @@ def run_trials(job_id: str, code: str, workspace: str):
         with open(script_path, "w") as f:
             f.write(code)
 
-        # --------------------------------------------------
-        # Execute training script
-        # --------------------------------------------------
         env = os.environ.copy()
         env["DATA_PATH"] = workspace
 
@@ -96,6 +92,14 @@ def run_trials(job_id: str, code: str, workspace: str):
         )
 
         process.wait()
+
+        # --------------------------------------------------
+        # IMPORTANT: check exit status
+        # --------------------------------------------------
+        if process.returncode != 0:
+            print("[WORKER] Trial failed — skipping result.")
+            study.tell(trial, state=optuna.trial.TrialState.FAIL)
+            continue
 
         # --------------------------------------------------
         # Report result (dummy score for now)
