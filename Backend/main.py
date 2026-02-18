@@ -9,6 +9,8 @@ from config import GEMINI_API_KEY
 
 from datetime import datetime, timedelta
 
+from auth import get_current_user
+from fastapi import Depends
 
 # =====================================================
 # App Initialization
@@ -63,7 +65,15 @@ def health():
 
 
 @app.post("/heartbeat")
-def heartbeat(request: HeartbeatRequest):
+def heartbeat(
+    request: HeartbeatRequest,
+    user=Depends(get_current_user)
+):
+    if request.worker_id != user["id"]:
+        raise HTTPException(
+        status_code=403,
+        detail="Unauthorized heartbeat"
+    )
 
     print(f"Heartbeat received from worker: {request.worker_id}")
 
@@ -144,7 +154,10 @@ Only output SAFE and VRAM fields.
 # =====================================================
 
 @app.post("/submit_job")
-def submit_job(request: JobRequest):
+def submit_job(
+    request: JobRequest,
+    user=Depends(get_current_user)
+):
 
     try:
 
@@ -168,7 +181,7 @@ def submit_job(request: JobRequest):
         result = supabase.table("jobs").insert(
             {
                 "id": job_id,
-                "researcher_id": request.researcher_id,
+                "researcher_id": user["id"],
                 "code_string": request.code_string,
                 "dataset_url": request.dataset_url,
                 "dataset_size": request.dataset_size,
@@ -201,9 +214,18 @@ def submit_job(request: JobRequest):
 # =====================================================
 
 @app.post("/register_worker")
-def register_worker(request: WorkerRegisterRequest):
+def register_worker(
+    request: WorkerRegisterRequest,
+    user=Depends(get_current_user)
+):
+    if request.worker_id != user["id"]:
+        raise HTTPException(
+        status_code=403,
+        detail="Worker ID mismatch"
+    )
 
     print("Worker registered:", request.worker_id)
+    
 
     return {
         "status": "registered",
@@ -216,7 +238,16 @@ def register_worker(request: WorkerRegisterRequest):
 # =====================================================
 
 @app.get("/get_job")
-def get_job(worker_id: str, vram_gb: int):
+def get_job(
+    worker_id: str,
+    vram_gb: int,
+    user=Depends(get_current_user)
+):
+    if worker_id != user["id"]:
+        raise HTTPException(
+        status_code=403,
+        detail="Unauthorized worker access"
+    )
 
     try:
 
@@ -304,7 +335,15 @@ def get_job(worker_id: str, vram_gb: int):
 # =====================================================
 
 @app.post("/complete_job")
-def complete_job(request: CompleteJobRequest):
+def complete_job(
+    request: CompleteJobRequest,
+    user=Depends(get_current_user)
+):
+    if request.worker_id != user["id"]:
+        raise HTTPException(
+        status_code=403,
+        detail="Unauthorized completion attempt"
+    )
 
     print("Completing job:", request.job_id)
 
