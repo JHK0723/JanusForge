@@ -6,6 +6,19 @@ JanusForge is a distributed ML job system with three main parts:
 - `Engine/`: worker runtime that polls jobs from Supabase, downloads datasets, runs Optuna trial processes, and sends heartbeats.
 - `Frontend/`: minimal Flet apps for researcher dashboard and worker client controls.
 
+## Docs
+
+- `docs/HOWTORUN.md`: full setup and execution instructions.
+- `docs/DEMO.md`: live demo script (terminal-by-terminal).
+- `docs/ARCHITECTURE.md`: component and lifecycle overview.
+- `docs/API.md`: endpoint reference.
+- `docs/ENVIRONMENT.md`: `.env` variable reference.
+- `docs/STATUS.md`: current scope completion status.
+- `docs/LLM_CONTEXT.md`: high-signal handoff context for coding agents/LLMs.
+- `docs/SCHEMA.md`: runtime schema notes and table contracts.
+- `docs/TEST_MATRIX.md`: what has been tested vs still pending.
+- `docs/KNOWN_ISSUES.md`: current caveats and deferred risks.
+
 ## Repository Layout
 
 - `Backend/main.py`: API endpoints and job lifecycle transitions.
