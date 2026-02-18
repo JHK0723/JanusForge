@@ -20,6 +20,7 @@ class JobWatcher:
         self.client = client
         self.stop_event = stop_event
         self.state_callback = state_callback
+        self.last_presence_push = 0.0
 
     def _emit(self, **state):
         if self.state_callback:
@@ -28,6 +29,14 @@ class JobWatcher:
     def _cleanup_workspace(self, workspace):
         if workspace and os.path.exists(workspace):
             shutil.rmtree(workspace, ignore_errors=True)
+
+    def _refresh_idle_presence(self):
+        # Keep worker roster state fresh even when no job is running.
+        now = time.time()
+        if now - self.last_presence_push < 10:
+            return
+        self.client.worker_presence(participating=True, current_job_id=None, online=True, hw=self.hw)
+        self.last_presence_push = now
 
     def _run_one_job(self, job):
         job_id = job["id"]
@@ -92,6 +101,7 @@ class JobWatcher:
             try:
                 job = self.client.get_job(self.hw["vram_gb"])
                 if not job:
+                    self._refresh_idle_presence()
                     self._emit(phase="IDLE", message="Polling for jobs")
                     if self.stop_event:
                         self.stop_event.wait(3)
