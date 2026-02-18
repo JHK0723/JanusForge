@@ -1,5 +1,6 @@
 import uuid
 import google.generativeai as genai
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Depends
 from pydantic import BaseModel
@@ -57,6 +58,12 @@ class HeartbeatRequest(BaseModel):
 class CompleteJobRequest(BaseModel):
     worker_id: str
     job_id: str
+
+
+class FailJobRequest(BaseModel):
+    worker_id: str
+    job_id: str
+    error_message: str | None = None
 
 
 # =====================================================
@@ -136,6 +143,15 @@ VRAM: HIGH
     return safe, vram
 
 
+def is_google_drive_url(url: str) -> bool:
+    parsed = urlparse(url)
+    if parsed.scheme not in ("http", "https"):
+        return False
+
+    host = (parsed.netloc or "").lower()
+    return host == "drive.google.com" or host == "docs.google.com"
+
+
 # =====================================================
 # Submit Job Endpoint
 # =====================================================
@@ -145,6 +161,11 @@ def submit_job(
     request: JobRequest,
     user=Depends(get_current_user)
 ):
+    if not is_google_drive_url(request.dataset_url):
+        raise HTTPException(
+            status_code=400,
+            detail="Only Google Drive dataset URLs are allowed"
+        )
 
     safe, vram = analyze_code_security(request.code_string)
 
@@ -165,7 +186,9 @@ def submit_job(
             "dataset_size": request.dataset_size,
             "vram_tag": vram,
             "optuna_study": f"job_{job_id}_study",
-            "status": "PENDING"
+            "status": "PENDING",
+            "retry_count": 0,
+            "last_error": None
         }
     ).execute()
 
@@ -258,7 +281,8 @@ def get_job(
     update = supabase.table("jobs").update(
         {
             "status": "IN_PROGRESS",
-            "assigned_to": worker_id
+            "assigned_to": worker_id,
+            "last_heartbeat": datetime.utcnow().isoformat()
         }
     ).eq("id", job["id"]).eq("status", "PENDING").execute()
 
@@ -302,7 +326,7 @@ def complete_job(
     ).eq("id", request.job_id).execute()
 
     user_data = supabase.table("users") \
-        .select("credits") \
+        .select("credits,total_jobs_run") \
         .eq("username", request.worker_id) \
         .execute()
 
@@ -313,14 +337,73 @@ def complete_job(
         )
 
     new_credits = user_data.data[0]["credits"] + 15
+    new_total_jobs = user_data.data[0]["total_jobs_run"] + 1
 
     supabase.table("users").update(
-        {"credits": new_credits}
+        {
+            "credits": new_credits,
+            "total_jobs_run": new_total_jobs
+        }
     ).eq("username", request.worker_id).execute()
 
     return {
         "status": "completed",
         "credits_awarded": 15
+    }
+
+
+# =====================================================
+# Fail Job Endpoint (Protected)
+# =====================================================
+
+@app.post("/fail_job")
+def fail_job(
+    request: FailJobRequest,
+    user=Depends(get_current_user)
+):
+    if request.worker_id != user["id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized failure attempt"
+        )
+
+    job_check = supabase.table("jobs") \
+        .select("id,retry_count") \
+        .eq("id", request.job_id) \
+        .eq("assigned_to", request.worker_id) \
+        .eq("status", "IN_PROGRESS") \
+        .execute()
+
+    if not job_check.data:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid job failure report"
+        )
+
+    retry_count = job_check.data[0].get("retry_count") or 0
+    next_retry = retry_count + 1
+    max_retries = 3
+
+    if next_retry >= max_retries:
+        status = "FAILED"
+        assigned_to = request.worker_id
+    else:
+        status = "PENDING"
+        assigned_to = None
+
+    supabase.table("jobs").update(
+        {
+            "status": status,
+            "assigned_to": assigned_to,
+            "retry_count": next_retry,
+            "last_error": request.error_message
+        }
+    ).eq("id", request.job_id).execute()
+
+    return {
+        "status": status,
+        "retry_count": next_retry,
+        "max_retries": max_retries
     }
 
 
