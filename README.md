@@ -1,9 +1,10 @@
 # JanusForge
 
-JanusForge is a distributed ML job system with two main parts:
+JanusForge is a distributed ML job system with three main parts:
 
 - `Backend/`: FastAPI service for auth-protected job submission, worker registration, status APIs, and recovery logic.
 - `Engine/`: worker runtime that polls jobs from Supabase, downloads datasets, runs Optuna trial processes, and sends heartbeats.
+- `Frontend/`: minimal Flet apps for researcher dashboard and worker client controls.
 
 ## Repository Layout
 
@@ -15,6 +16,9 @@ JanusForge is a distributed ML job system with two main parts:
 - `Engine/execution_pool.py`: multiprocessing pool for trials.
 - `Engine/trial_runner.py`: Optuna-backed trial execution loop.
 - `Engine/dataset_handler.py`: dataset download/extract into workspace.
+- `Frontend/researcher_app.py`: open researcher dashboard (jobs + worker roster).
+- `Frontend/client_app.py`: worker-side UI with participate toggle and live state.
+- `schema.sql`: tracked database schema definition.
 
 ## High-Level Flow
 
@@ -96,6 +100,19 @@ python Engine/main.py
 
 Worker identity comes from Supabase Auth user ID after login.
 
+## Running Frontends (Single Command)
+
+From repository root:
+
+```bash
+python -m Frontend.run_frontends
+```
+
+This launches:
+
+- Researcher dashboard window (auto-refresh every 3s, open access).
+- Worker client window (reads worker identity from env, lets user toggle participation ON/OFF with graceful stop).
+
 ## Demo Job Submission Script
 
 ```bash
@@ -129,6 +146,16 @@ python scripts/demo_submit_job.py --dataset-url "https://drive.google.com/..." -
 - `username`
 - `credits`
 - `total_jobs_run`
+- `is_online`
+- `is_participating`
+- `last_seen`
+- `current_job_id`
+- `cpu_cores`
+- `ram_gb`
+- `gpu_available`
+- `vram_gb`
+
+Canonical schema file: `schema.sql`.
 
 ## Tests
 
