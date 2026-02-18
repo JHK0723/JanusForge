@@ -1,16 +1,23 @@
 import uuid
 import google.generativeai as genai
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Depends
 from pydantic import BaseModel
 
 from database import supabase
 from config import GEMINI_API_KEY
+from auth import get_current_user
 
 from datetime import datetime, timedelta
 
-from auth import get_current_user
-from fastapi import Depends
+
+# =====================================================
+# Startup Validation
+# =====================================================
+
+if not GEMINI_API_KEY:
+    raise Exception("GEMINI_API_KEY missing")
+
 
 # =====================================================
 # App Initialization
@@ -29,7 +36,6 @@ genai.configure(api_key=GEMINI_API_KEY)
 # =====================================================
 
 class JobRequest(BaseModel):
-    researcher_id: str
     code_string: str
     dataset_url: str
     dataset_size: int
@@ -54,38 +60,37 @@ class CompleteJobRequest(BaseModel):
 
 
 # =====================================================
-# Health & Heartbeat Endpoints
+# Health Endpoint
 # =====================================================
 
 @app.get("/health")
 def health():
-    return {
-        "status": "ok"
-    }
+    return {"status": "ok"}
 
+
+# =====================================================
+# Heartbeat Endpoint
+# =====================================================
 
 @app.post("/heartbeat")
 def heartbeat(
     request: HeartbeatRequest,
     user=Depends(get_current_user)
 ):
+
     if request.worker_id != user["id"]:
         raise HTTPException(
-        status_code=403,
-        detail="Unauthorized heartbeat"
-    )
-
-    print(f"Heartbeat received from worker: {request.worker_id}")
+            status_code=403,
+            detail="Unauthorized heartbeat"
+        )
 
     supabase.table("jobs").update(
         {
-            "last_heartbeat": datetime.utcnow().isoformat(),
+            "last_heartbeat": datetime.utcnow().isoformat()
         }
     ).eq("id", request.job_id).eq("assigned_to", request.worker_id).execute()
 
-    return {
-        "status": "alive"
-    }
+    return {"status": "alive"}
 
 
 # =====================================================
@@ -106,51 +111,33 @@ Analyze this Python code and classify it.
 Code:
 {code}
 
-You MUST respond in EXACTLY this format and nothing else:
+Respond ONLY in this format:
 
 SAFE: YES
 VRAM: LOW
 
-OR
-
 SAFE: YES
 VRAM: HIGH
-
-OR
 
 SAFE: NO
 VRAM: LOW
 
-OR
-
 SAFE: NO
 VRAM: HIGH
-
-Do NOT include explanations.
-Do NOT include extra text.
-Only output SAFE and VRAM fields.
 """
 
     response = model.generate_content(prompt)
 
     text = response.text.strip().upper()
 
-    print("Gemini raw response:", text)
-
-    safe = False
-    vram = "LOW"
-
-    if "SAFE: YES" in text:
-        safe = True
-
-    if "VRAM: HIGH" in text:
-        vram = "HIGH"
+    safe = "SAFE: YES" in text
+    vram = "HIGH" if "VRAM: HIGH" in text else "LOW"
 
     return safe, vram
 
 
 # =====================================================
-# Job Submission Endpoint
+# Submit Job Endpoint
 # =====================================================
 
 @app.post("/submit_job")
@@ -159,58 +146,38 @@ def submit_job(
     user=Depends(get_current_user)
 ):
 
-    try:
+    safe, vram = analyze_code_security(request.code_string)
 
-        print("\nReceived job submission")
-
-        safe, vram = analyze_code_security(request.code_string)
-
-        print("Security result:", safe, vram)
-
-        if not safe:
-            raise HTTPException(
-                status_code=403,
-                detail="Malicious code detected"
-            )
-
-        job_id = str(uuid.uuid4())
-        study_name = f"job_{job_id}_study"
-
-        print("Inserting job into Supabase...")
-
-        result = supabase.table("jobs").insert(
-            {
-                "id": job_id,
-                "researcher_id": user["id"],
-                "code_string": request.code_string,
-                "dataset_url": request.dataset_url,
-                "dataset_size": request.dataset_size,
-                "vram_tag": vram,
-                "optuna_study": study_name,
-                "status": "PENDING"
-            }
-        ).execute()
-
-        print("Insert successful")
-
-        return {
-            "job_id": job_id,
-            "vram_tag": vram,
-            "status": "submitted"
-        }
-
-    except Exception as e:
-
-        print("ERROR:", str(e))
-
+    if not safe:
         raise HTTPException(
-            status_code=500,
-            detail=str(e)
+            status_code=403,
+            detail="Malicious code detected"
         )
+
+    job_id = str(uuid.uuid4())
+
+    supabase.table("jobs").insert(
+        {
+            "id": job_id,
+            "researcher_id": user["id"],
+            "code_string": request.code_string,
+            "dataset_url": request.dataset_url,
+            "dataset_size": request.dataset_size,
+            "vram_tag": vram,
+            "optuna_study": f"job_{job_id}_study",
+            "status": "PENDING"
+        }
+    ).execute()
+
+    return {
+        "job_id": job_id,
+        "vram_tag": vram,
+        "status": "submitted"
+    }
 
 
 # =====================================================
-# Worker Registration Endpoint
+# Register Worker Endpoint
 # =====================================================
 
 @app.post("/register_worker")
@@ -218,14 +185,27 @@ def register_worker(
     request: WorkerRegisterRequest,
     user=Depends(get_current_user)
 ):
+
     if request.worker_id != user["id"]:
         raise HTTPException(
-        status_code=403,
-        detail="Worker ID mismatch"
-    )
+            status_code=403,
+            detail="Worker ID mismatch"
+        )
 
-    print("Worker registered:", request.worker_id)
-    
+    existing = supabase.table("users") \
+        .select("*") \
+        .eq("username", request.worker_id) \
+        .execute()
+
+    if not existing.data:
+
+        supabase.table("users").insert(
+            {
+                "username": request.worker_id,
+                "credits": 0,
+                "total_jobs_run": 0
+            }
+        ).execute()
 
     return {
         "status": "registered",
@@ -234,7 +214,7 @@ def register_worker(
 
 
 # =====================================================
-# Job Dispatch Endpoint
+# Get Job Endpoint
 # =====================================================
 
 @app.get("/get_job")
@@ -243,95 +223,53 @@ def get_job(
     vram_gb: int,
     user=Depends(get_current_user)
 ):
+
     if worker_id != user["id"]:
         raise HTTPException(
-        status_code=403,
-        detail="Unauthorized worker access"
-    )
+            status_code=403,
+            detail="Unauthorized worker access"
+        )
 
-    try:
+    if vram_gb >= 6:
 
-        print(f"\nWorker polling: {worker_id}")
-        print(f"Worker VRAM: {vram_gb} GB")
+        result = supabase.table("jobs") \
+            .select("*") \
+            .eq("status", "PENDING") \
+            .in_("vram_tag", ["LOW", "HIGH"]) \
+            .order("created_at", desc=False) \
+            .limit(1) \
+            .execute()
 
-        # HIGH VRAM worker
-        if vram_gb >= 6:
+    else:
 
-            print("Worker classified as HIGH VRAM")
+        result = supabase.table("jobs") \
+            .select("*") \
+            .eq("status", "PENDING") \
+            .eq("vram_tag", "LOW") \
+            .order("created_at", desc=False) \
+            .limit(1) \
+            .execute()
 
-            result = (
-                supabase.table("jobs")
-                .select("*")
-                .eq("status", "PENDING")
-                .in_("vram_tag", ["LOW", "HIGH"])
-                .order("created_at", desc=False)
-                .limit(1)
-                .execute()
-            )
+    if not result.data:
+        return {"job": None}
 
-        # LOW VRAM worker
-        else:
+    job = result.data[0]
 
-            print("Worker classified as LOW VRAM")
-
-            result = (
-                supabase.table("jobs")
-                .select("*")
-                .eq("status", "PENDING")
-                .eq("vram_tag", "LOW")
-                .order("created_at", desc=False)
-                .limit(1)
-                .execute()
-            )
-
-        # No jobs available
-        if not result.data or len(result.data) == 0:
-
-            print("No compatible jobs found")
-
-            return {
-                "job": None
-            }
-
-        job = result.data[0]
-        job_id = job["id"]
-
-        print(f"Found job: {job_id}")
-        print("Attempting to assign job...")
-
-        update_result = supabase.table("jobs").update(
-            {
-                "status": "IN_PROGRESS",
-                "assigned_to": worker_id
-            }
-        ).eq("id", job_id).eq("status", "PENDING").execute()
-
-        if not update_result.data or len(update_result.data) == 0:
-
-            print("Job assignment failed (already taken by another worker)")
-
-            return {
-                "job": None
-            }
-
-        print(f"Job successfully assigned: {job_id}")
-
-        return {
-            "job": job
+    update = supabase.table("jobs").update(
+        {
+            "status": "IN_PROGRESS",
+            "assigned_to": worker_id
         }
+    ).eq("id", job["id"]).eq("status", "PENDING").execute()
 
-    except Exception as e:
+    if not update.data:
+        return {"job": None}
 
-        print("Error in get_job:", str(e))
-
-        return {
-            "job": None,
-            "error": str(e)
-        }
+    return {"job": job}
 
 
 # =====================================================
-# Job Completion Endpoint
+# Complete Job Endpoint
 # =====================================================
 
 @app.post("/complete_job")
@@ -339,29 +277,45 @@ def complete_job(
     request: CompleteJobRequest,
     user=Depends(get_current_user)
 ):
+
     if request.worker_id != user["id"]:
         raise HTTPException(
-        status_code=403,
-        detail="Unauthorized completion attempt"
-    )
+            status_code=403,
+            detail="Unauthorized completion attempt"
+        )
 
-    print("Completing job:", request.job_id)
+    job_check = supabase.table("jobs") \
+        .select("*") \
+        .eq("id", request.job_id) \
+        .eq("assigned_to", request.worker_id) \
+        .eq("status", "IN_PROGRESS") \
+        .execute()
+
+    if not job_check.data:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid job completion"
+        )
 
     supabase.table("jobs").update(
-        {
-            "status": "COMPLETED"
-        }
-    ).eq("id", request.job_id).eq("assigned_to", request.worker_id).execute()
+        {"status": "COMPLETED"}
+    ).eq("id", request.job_id).execute()
 
-    # Add credits to worker
+    user_data = supabase.table("users") \
+        .select("credits") \
+        .eq("username", request.worker_id) \
+        .execute()
+
+    if not user_data.data:
+        raise HTTPException(
+            status_code=404,
+            detail="Worker not found"
+        )
+
+    new_credits = user_data.data[0]["credits"] + 15
+
     supabase.table("users").update(
-        {
-            "credits": supabase.table("users")
-            .select("credits")
-            .eq("username", request.worker_id)
-            .execute()
-            .data[0]["credits"] + 15
-        }
+        {"credits": new_credits}
     ).eq("username", request.worker_id).execute()
 
     return {
@@ -371,36 +325,29 @@ def complete_job(
 
 
 # =====================================================
-# Job Recovery Endpoint
+# Recover Jobs Endpoint (Protected)
 # =====================================================
 
 @app.post("/recover_jobs")
-def recover_jobs():
+def recover_jobs(user=Depends(get_current_user)):
 
-    print("Checking for abandoned jobs...")
+    cutoff = datetime.utcnow() - timedelta(minutes=2)
 
-    timeout_minutes = 2
-    cutoff_time = datetime.utcnow() - timedelta(minutes=timeout_minutes)
-
-    result = (
-        supabase.table("jobs")
-        .select("*")
-        .eq("status", "IN_PROGRESS")
+    jobs = supabase.table("jobs") \
+        .select("*") \
+        .eq("status", "IN_PROGRESS") \
         .execute()
-    )
 
-    recovered_jobs = []
+    recovered = []
 
-    for job in result.data:
+    for job in jobs.data:
 
         if job["last_heartbeat"] is None:
             continue
 
-        heartbeat_time = datetime.fromisoformat(
-            job["last_heartbeat"].replace("Z", "")
-        )
+        last = datetime.fromisoformat(job["last_heartbeat"].replace("Z", ""))
 
-        if heartbeat_time < cutoff_time:
+        if last < cutoff:
 
             supabase.table("jobs").update(
                 {
@@ -409,46 +356,46 @@ def recover_jobs():
                 }
             ).eq("id", job["id"]).execute()
 
-            recovered_jobs.append(job["id"])
+            recovered.append(job["id"])
 
-    print("Recovered jobs:", recovered_jobs)
-
-    return {
-        "recovered_jobs": recovered_jobs
-    }
+    return {"recovered_jobs": recovered}
 
 
 # =====================================================
-# Monitoring Endpoints
+# Job Status Endpoint
 # =====================================================
 
 @app.get("/job_status")
-def job_status():
+def job_status(user=Depends(get_current_user)):
 
-    result = supabase.table("jobs").select("*").execute()
+    jobs = supabase.table("jobs").select("*").execute()
 
-    return {
-        "jobs": result.data
-    }
+    return {"jobs": jobs.data}
 
+
+# =====================================================
+# Worker Status Endpoint (Protected)
+# =====================================================
 
 @app.get("/worker_status")
-def worker_status(worker_id: str):
+def worker_status(
+    worker_id: str,
+    user=Depends(get_current_user)
+):
 
-    result = (
-        supabase.table("jobs")
-        .select("*")
-        .eq("assigned_to", worker_id)
-        .eq("status", "IN_PROGRESS")
+    if worker_id != user["id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized access"
+        )
+
+    job = supabase.table("jobs") \
+        .select("*") \
+        .eq("assigned_to", worker_id) \
+        .eq("status", "IN_PROGRESS") \
         .execute()
-    )
 
-    if not result.data:
+    if not job.data:
+        return {"job": None}
 
-        return {
-            "job": None
-        }
-
-    return {
-        "job": result.data[0]
-    }
+    return {"job": job.data[0]}
