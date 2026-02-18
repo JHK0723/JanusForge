@@ -7,6 +7,12 @@ from pydantic import BaseModel
 from database import supabase
 from config import GEMINI_API_KEY
 
+from datetime import datetime, timedelta
+
+
+# =====================================================
+# App Initialization
+# =====================================================
 
 app = FastAPI(
     title="JanusForge Backend",
@@ -16,42 +22,38 @@ app = FastAPI(
 genai.configure(api_key=GEMINI_API_KEY)
 
 
-class JobRequest(BaseModel):
+# =====================================================
+# Request Models
+# =====================================================
 
+class JobRequest(BaseModel):
     researcher_id: str
     code_string: str
     dataset_url: str
     dataset_size: int
 
-class WorkerRegisterRequest(BaseModel):
 
+class WorkerRegisterRequest(BaseModel):
     worker_id: str
     cpu_cores: int
     ram_gb: int
     gpu_available: bool
     vram_gb: int
 
-class HeartbeatRequest(BaseModel):
 
+class HeartbeatRequest(BaseModel):
     worker_id: str
     job_id: str
+
 
 class CompleteJobRequest(BaseModel):
-
     worker_id: str
     job_id: str
 
-@app.post("/heartbeat")
-def heartbeat(request: HeartbeatRequest):
 
-    supabase.table("jobs").update({
-
-        "last_heartbeat": "now()"
-
-    }).eq("id", request.job_id).execute()
-
-    return {"status": "alive"}
-
+# =====================================================
+# Health & Heartbeat Endpoints
+# =====================================================
 
 @app.get("/health")
 def health():
@@ -59,6 +61,26 @@ def health():
         "status": "ok"
     }
 
+
+@app.post("/heartbeat")
+def heartbeat(request: HeartbeatRequest):
+
+    print(f"Heartbeat received from worker: {request.worker_id}")
+
+    supabase.table("jobs").update(
+        {
+            "last_heartbeat": datetime.utcnow().isoformat(),
+        }
+    ).eq("id", request.job_id).eq("assigned_to", request.worker_id).execute()
+
+    return {
+        "status": "alive"
+    }
+
+
+# =====================================================
+# Gemini Security Analysis
+# =====================================================
 
 def analyze_code_security(code: str):
 
@@ -117,6 +139,9 @@ Only output SAFE and VRAM fields.
     return safe, vram
 
 
+# =====================================================
+# Job Submission Endpoint
+# =====================================================
 
 @app.post("/submit_job")
 def submit_job(request: JobRequest):
@@ -130,39 +155,35 @@ def submit_job(request: JobRequest):
         print("Security result:", safe, vram)
 
         if not safe:
-
             raise HTTPException(
                 status_code=403,
                 detail="Malicious code detected"
             )
 
         job_id = str(uuid.uuid4())
-
         study_name = f"job_{job_id}_study"
 
         print("Inserting job into Supabase...")
 
-        result = supabase.table("jobs").insert({
-
-            "id": job_id,
-            "researcher_id": request.researcher_id,
-            "code_string": request.code_string,
-            "dataset_url": request.dataset_url,
-            "dataset_size": request.dataset_size,
-            "vram_tag": vram,
-            "optuna_study": study_name,
-            "status": "PENDING"
-
-        }).execute()
+        result = supabase.table("jobs").insert(
+            {
+                "id": job_id,
+                "researcher_id": request.researcher_id,
+                "code_string": request.code_string,
+                "dataset_url": request.dataset_url,
+                "dataset_size": request.dataset_size,
+                "vram_tag": vram,
+                "optuna_study": study_name,
+                "status": "PENDING"
+            }
+        ).execute()
 
         print("Insert successful")
 
         return {
-
             "job_id": job_id,
             "vram_tag": vram,
             "status": "submitted"
-
         }
 
     except Exception as e:
@@ -174,17 +195,25 @@ def submit_job(request: JobRequest):
             detail=str(e)
         )
 
+
+# =====================================================
+# Worker Registration Endpoint
+# =====================================================
+
 @app.post("/register_worker")
 def register_worker(request: WorkerRegisterRequest):
 
     print("Worker registered:", request.worker_id)
 
     return {
-
         "status": "registered",
         "worker_id": request.worker_id
-
     }
+
+
+# =====================================================
+# Job Dispatch Endpoint
+# =====================================================
 
 @app.get("/get_job")
 def get_job(worker_id: str, vram_gb: int):
@@ -194,30 +223,35 @@ def get_job(worker_id: str, vram_gb: int):
         print(f"\nWorker polling: {worker_id}")
         print(f"Worker VRAM: {vram_gb} GB")
 
-        # Determine worker capability
+        # HIGH VRAM worker
         if vram_gb >= 6:
+
             print("Worker classified as HIGH VRAM")
 
-            # HIGH VRAM workers can run HIGH and LOW jobs
-            result = supabase.table("jobs") \
-                .select("*") \
-                .eq("status", "PENDING") \
-                .in_("vram_tag", ["LOW", "HIGH"]) \
-                .order("created_at", desc=False) \
-                .limit(1) \
+            result = (
+                supabase.table("jobs")
+                .select("*")
+                .eq("status", "PENDING")
+                .in_("vram_tag", ["LOW", "HIGH"])
+                .order("created_at", desc=False)
+                .limit(1)
                 .execute()
+            )
 
+        # LOW VRAM worker
         else:
+
             print("Worker classified as LOW VRAM")
 
-            # LOW VRAM workers can only run LOW jobs
-            result = supabase.table("jobs") \
-                .select("*") \
-                .eq("status", "PENDING") \
-                .eq("vram_tag", "LOW") \
-                .order("created_at", desc=False) \
-                .limit(1) \
+            result = (
+                supabase.table("jobs")
+                .select("*")
+                .eq("status", "PENDING")
+                .eq("vram_tag", "LOW")
+                .order("created_at", desc=False)
+                .limit(1)
                 .execute()
+            )
 
         # No jobs available
         if not result.data or len(result.data) == 0:
@@ -234,15 +268,13 @@ def get_job(worker_id: str, vram_gb: int):
         print(f"Found job: {job_id}")
         print("Attempting to assign job...")
 
-        # Assign job atomically
-        update_result = supabase.table("jobs").update({
+        update_result = supabase.table("jobs").update(
+            {
+                "status": "IN_PROGRESS",
+                "assigned_to": worker_id
+            }
+        ).eq("id", job_id).eq("status", "PENDING").execute()
 
-            "status": "IN_PROGRESS",
-            "assigned_to": worker_id
-
-        }).eq("id", job_id).eq("status", "PENDING").execute()
-
-        # Verify assignment success
         if not update_result.data or len(update_result.data) == 0:
 
             print("Job assignment failed (already taken by another worker)")
@@ -254,9 +286,7 @@ def get_job(worker_id: str, vram_gb: int):
         print(f"Job successfully assigned: {job_id}")
 
         return {
-
             "job": job
-
         }
 
     except Exception as e:
@@ -269,15 +299,117 @@ def get_job(worker_id: str, vram_gb: int):
         }
 
 
+# =====================================================
+# Job Completion Endpoint
+# =====================================================
+
 @app.post("/complete_job")
 def complete_job(request: CompleteJobRequest):
 
-    supabase.table("jobs").update({
+    print("Completing job:", request.job_id)
 
-        "status": "COMPLETED"
+    supabase.table("jobs").update(
+        {
+            "status": "COMPLETED"
+        }
+    ).eq("id", request.job_id).eq("assigned_to", request.worker_id).execute()
 
-    }).eq("id", request.job_id).execute()
+    # Add credits to worker
+    supabase.table("users").update(
+        {
+            "credits": supabase.table("users")
+            .select("credits")
+            .eq("username", request.worker_id)
+            .execute()
+            .data[0]["credits"] + 15
+        }
+    ).eq("username", request.worker_id).execute()
 
-    print("Job completed:", request.job_id)
+    return {
+        "status": "completed",
+        "credits_awarded": 15
+    }
 
-    return {"status": "completed"}
+
+# =====================================================
+# Job Recovery Endpoint
+# =====================================================
+
+@app.post("/recover_jobs")
+def recover_jobs():
+
+    print("Checking for abandoned jobs...")
+
+    timeout_minutes = 2
+    cutoff_time = datetime.utcnow() - timedelta(minutes=timeout_minutes)
+
+    result = (
+        supabase.table("jobs")
+        .select("*")
+        .eq("status", "IN_PROGRESS")
+        .execute()
+    )
+
+    recovered_jobs = []
+
+    for job in result.data:
+
+        if job["last_heartbeat"] is None:
+            continue
+
+        heartbeat_time = datetime.fromisoformat(
+            job["last_heartbeat"].replace("Z", "")
+        )
+
+        if heartbeat_time < cutoff_time:
+
+            supabase.table("jobs").update(
+                {
+                    "status": "PENDING",
+                    "assigned_to": None
+                }
+            ).eq("id", job["id"]).execute()
+
+            recovered_jobs.append(job["id"])
+
+    print("Recovered jobs:", recovered_jobs)
+
+    return {
+        "recovered_jobs": recovered_jobs
+    }
+
+
+# =====================================================
+# Monitoring Endpoints
+# =====================================================
+
+@app.get("/job_status")
+def job_status():
+
+    result = supabase.table("jobs").select("*").execute()
+
+    return {
+        "jobs": result.data
+    }
+
+
+@app.get("/worker_status")
+def worker_status(worker_id: str):
+
+    result = (
+        supabase.table("jobs")
+        .select("*")
+        .eq("assigned_to", worker_id)
+        .eq("status", "IN_PROGRESS")
+        .execute()
+    )
+
+    if not result.data:
+
+        return {
+            "job": None
+        }
+
+    return {
+        "job": result.data[0]
+    }
