@@ -1,23 +1,18 @@
 import sys
 import os
+import time
 
 # Add project root (JanusForge) to Python path
 sys.path.append(
     os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
 )
-from Engine.hardware import detect_hardware
-from Engine.job_watcher import JobWatcher
-from Engine.backend_client import BackendClient
-
-WORKER_NAME = "worker"
+from Engine.worker_service import WorkerService
 
 def start_worker():
-    client = BackendClient()
-    worker_id = client.login_worker()
-
-    hw = detect_hardware()
-
-    client.register_worker(hw)
-
-    watcher = JobWatcher(hw, f"{WORKER_NAME}:{worker_id[:8]}", client)
-    watcher.watch()
+    service = WorkerService()
+    service.start()
+    try:
+        while True:
+            time.sleep(1)
+    except KeyboardInterrupt:
+        service.stop()

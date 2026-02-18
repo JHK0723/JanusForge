@@ -105,3 +105,26 @@ class BackendClient:
         )
         r.raise_for_status()
         return r.json()
+
+    def worker_presence(self, participating, current_job_id=None, online=True, hw=None):
+        payload = {
+            "worker_id": self.worker_id,
+            "participating": bool(participating),
+            "current_job_id": current_job_id,
+            "online": bool(online),
+        }
+
+        if hw:
+            payload["cpu_cores"] = hw.get("cpu_count")
+            payload["ram_gb"] = int(hw.get("ram_gb", 0))
+            payload["gpu_available"] = bool(hw.get("gpu_available", False))
+            payload["vram_gb"] = int(hw.get("vram_gb", 0))
+
+        r = requests.post(
+            f"{self.backend_url}/worker_presence",
+            headers=self._headers(),
+            json=payload,
+            timeout=15,
+        )
+        r.raise_for_status()
+        return r.json()
