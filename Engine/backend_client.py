@@ -1,0 +1,107 @@
+import os
+import requests
+from supabase import create_client
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+class BackendClient:
+    def __init__(self):
+        self.backend_url = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+        supabase_url = os.getenv("SUPABASE_URL")
+        supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
+
+        if not supabase_url or not supabase_anon_key:
+            raise ValueError("SUPABASE_URL and SUPABASE_ANON_KEY are required")
+
+        self.worker_email = os.getenv("WORKER_EMAIL")
+        self.worker_password = os.getenv("WORKER_PASSWORD")
+
+        if not self.worker_email or not self.worker_password:
+            raise ValueError("WORKER_EMAIL and WORKER_PASSWORD are required")
+
+        self.supabase = create_client(supabase_url, supabase_anon_key)
+        self.token = None
+        self.worker_id = None
+
+    def login_worker(self):
+        response = self.supabase.auth.sign_in_with_password(
+            {
+                "email": self.worker_email,
+                "password": self.worker_password,
+            }
+        )
+
+        if not response or not response.session or not response.user:
+            raise RuntimeError("Worker Supabase login failed")
+
+        self.token = response.session.access_token
+        self.worker_id = response.user.id
+        return self.worker_id
+
+    def _headers(self):
+        if not self.token:
+            raise RuntimeError("Worker not authenticated")
+        return {"Authorization": f"Bearer {self.token}"}
+
+    def register_worker(self, hw):
+        payload = {
+            "worker_id": self.worker_id,
+            "cpu_cores": hw["cpu_count"],
+            "ram_gb": int(hw["ram_gb"]),
+            "gpu_available": bool(hw["gpu_available"]),
+            "vram_gb": int(hw.get("vram_gb", 0)),
+        }
+        r = requests.post(
+            f"{self.backend_url}/register_worker",
+            headers=self._headers(),
+            json=payload,
+            timeout=15,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def get_job(self, vram_gb):
+        r = requests.get(
+            f"{self.backend_url}/get_job",
+            headers=self._headers(),
+            params={"worker_id": self.worker_id, "vram_gb": int(vram_gb)},
+            timeout=20,
+        )
+        r.raise_for_status()
+        return r.json().get("job")
+
+    def heartbeat(self, job_id):
+        r = requests.post(
+            f"{self.backend_url}/heartbeat",
+            headers=self._headers(),
+            json={"worker_id": self.worker_id, "job_id": job_id},
+            timeout=15,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def complete_job(self, job_id):
+        r = requests.post(
+            f"{self.backend_url}/complete_job",
+            headers=self._headers(),
+            json={"worker_id": self.worker_id, "job_id": job_id},
+            timeout=20,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def fail_job(self, job_id, error_message):
+        r = requests.post(
+            f"{self.backend_url}/fail_job",
+            headers=self._headers(),
+            json={
+                "worker_id": self.worker_id,
+                "job_id": job_id,
+                "error_message": error_message,
+            },
+            timeout=20,
+        )
+        r.raise_for_status()
+        return r.json()

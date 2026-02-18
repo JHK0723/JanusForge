@@ -1,4 +1,5 @@
 import time
+import threading
 
 import sys
 import os
@@ -7,14 +8,22 @@ import os
 sys.path.append(
     os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
 )
-from Engine.job_manager import heartbeat
-
-def start_heartbeat(job_id,worker):
-
-    while True:
+def start_heartbeat(client, job_id, stop_event):
+    while not stop_event.is_set():
         try:
-            heartbeat(job_id,worker)
+            client.heartbeat(job_id)
         except Exception as e:
-            print("[HEARTBEAT ERROR]",e)
+            print("[HEARTBEAT ERROR]", e)
 
-        time.sleep(10)
+        stop_event.wait(10)
+
+
+def spawn_heartbeat_thread(client, job_id):
+    stop_event = threading.Event()
+    thread = threading.Thread(
+        target=start_heartbeat,
+        args=(client, job_id, stop_event),
+        daemon=True
+    )
+    thread.start()
+    return thread, stop_event
