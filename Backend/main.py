@@ -66,6 +66,17 @@ class FailJobRequest(BaseModel):
     error_message: str | None = None
 
 
+class WorkerPresenceRequest(BaseModel):
+    worker_id: str
+    participating: bool
+    current_job_id: str | None = None
+    online: bool = True
+    cpu_cores: int | None = None
+    ram_gb: int | None = None
+    gpu_available: bool | None = None
+    vram_gb: int | None = None
+
+
 # =====================================================
 # Health Endpoint
 # =====================================================
@@ -152,6 +163,12 @@ def is_google_drive_url(url: str) -> bool:
     return host == "drive.google.com" or host == "docs.google.com"
 
 
+def parse_iso(ts: str | None):
+    if not ts:
+        return None
+    return datetime.fromisoformat(ts.replace("Z", ""))
+
+
 # =====================================================
 # Submit Job Endpoint
 # =====================================================
@@ -226,9 +243,27 @@ def register_worker(
             {
                 "username": request.worker_id,
                 "credits": 0,
-                "total_jobs_run": 0
+                "total_jobs_run": 0,
+                "is_online": True,
+                "is_participating": False,
+                "last_seen": datetime.utcnow().isoformat(),
+                "cpu_cores": request.cpu_cores,
+                "ram_gb": request.ram_gb,
+                "gpu_available": request.gpu_available,
+                "vram_gb": request.vram_gb
             }
         ).execute()
+    else:
+        supabase.table("users").update(
+            {
+                "is_online": True,
+                "last_seen": datetime.utcnow().isoformat(),
+                "cpu_cores": request.cpu_cores,
+                "ram_gb": request.ram_gb,
+                "gpu_available": request.gpu_available,
+                "vram_gb": request.vram_gb
+            }
+        ).eq("username", request.worker_id).execute()
 
     return {
         "status": "registered",
@@ -325,6 +360,13 @@ def complete_job(
         {"status": "COMPLETED"}
     ).eq("id", request.job_id).execute()
 
+    supabase.table("users").update(
+        {
+            "current_job_id": None,
+            "last_seen": datetime.utcnow().isoformat()
+        }
+    ).eq("username", request.worker_id).execute()
+
     user_data = supabase.table("users") \
         .select("credits,total_jobs_run") \
         .eq("username", request.worker_id) \
@@ -400,11 +442,54 @@ def fail_job(
         }
     ).eq("id", request.job_id).execute()
 
+    supabase.table("users").update(
+        {
+            "current_job_id": None,
+            "last_seen": datetime.utcnow().isoformat()
+        }
+    ).eq("username", request.worker_id).execute()
+
     return {
         "status": status,
         "retry_count": next_retry,
         "max_retries": max_retries
     }
+
+
+# =====================================================
+# Worker Presence Endpoint (Protected)
+# =====================================================
+
+@app.post("/worker_presence")
+def worker_presence(
+    request: WorkerPresenceRequest,
+    user=Depends(get_current_user)
+):
+    if request.worker_id != user["id"]:
+        raise HTTPException(
+            status_code=403,
+            detail="Unauthorized worker presence update"
+        )
+
+    payload = {
+        "is_online": request.online,
+        "is_participating": request.participating,
+        "current_job_id": request.current_job_id,
+        "last_seen": datetime.utcnow().isoformat()
+    }
+
+    if request.cpu_cores is not None:
+        payload["cpu_cores"] = request.cpu_cores
+    if request.ram_gb is not None:
+        payload["ram_gb"] = request.ram_gb
+    if request.gpu_available is not None:
+        payload["gpu_available"] = request.gpu_available
+    if request.vram_gb is not None:
+        payload["vram_gb"] = request.vram_gb
+
+    supabase.table("users").update(payload).eq("username", request.worker_id).execute()
+
+    return {"status": "ok"}
 
 
 # =====================================================
@@ -482,3 +567,60 @@ def worker_status(
         return {"job": None}
 
     return {"job": job.data[0]}
+
+
+# =====================================================
+# Dashboard Endpoints (Open)
+# =====================================================
+
+@app.get("/dashboard/jobs")
+def dashboard_jobs():
+    jobs = supabase.table("jobs") \
+        .select("id,researcher_id,status,assigned_to,retry_count,last_error,dataset_size,vram_tag,created_at,last_heartbeat,optuna_study") \
+        .order("created_at", desc=True) \
+        .execute()
+    return {"jobs": jobs.data}
+
+
+@app.get("/dashboard/workers")
+def dashboard_workers():
+    users = supabase.table("users") \
+        .select("username,credits,total_jobs_run,is_online,is_participating,last_seen,cpu_cores,ram_gb,gpu_available,vram_gb,current_job_id") \
+        .order("username", desc=False) \
+        .execute()
+
+    now = datetime.utcnow()
+    workers = []
+
+    for u in users.data:
+        last_seen = parse_iso(u.get("last_seen"))
+        stale = (last_seen is None) or ((now - last_seen) > timedelta(seconds=20))
+        online = bool(u.get("is_online")) and not stale
+        participating = bool(u.get("is_participating"))
+        current_job_id = u.get("current_job_id")
+
+        if not online:
+            state = "OFFLINE"
+        elif participating and current_job_id:
+            state = "BUSY"
+        elif participating:
+            state = "IDLE"
+        else:
+            state = "PAUSED"
+
+        workers.append({
+            "worker_id": u["username"],
+            "state": state,
+            "online": online,
+            "participating": participating,
+            "current_job_id": current_job_id,
+            "credits": u.get("credits"),
+            "total_jobs_run": u.get("total_jobs_run"),
+            "last_seen": u.get("last_seen"),
+            "cpu_cores": u.get("cpu_cores"),
+            "ram_gb": u.get("ram_gb"),
+            "gpu_available": u.get("gpu_available"),
+            "vram_gb": u.get("vram_gb")
+        })
+
+    return {"workers": workers}
