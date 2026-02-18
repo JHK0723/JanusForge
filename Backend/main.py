@@ -9,7 +9,7 @@ from database import supabase
 from config import GEMINI_API_KEY
 from auth import get_current_user
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 
 # =====================================================
@@ -589,7 +589,7 @@ def dashboard_workers():
         .order("username", desc=False) \
         .execute()
 
-    now = datetime.utcnow()
+    now = datetime.now(timezone.utc)
     workers = []
 
     for u in users.data:
