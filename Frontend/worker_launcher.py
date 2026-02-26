@@ -1,7 +1,9 @@
 import os
+from pathlib import Path
 
 import flet as ft
 from supabase import create_client
+from dotenv import load_dotenv
 
 from Frontend import client_app
 from Frontend.session_store import (
@@ -9,6 +11,10 @@ from Frontend.session_store import (
     load_worker_session,
     save_worker_session,
 )
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(REPO_ROOT / ".env")
 
 
 def _validate_worker_login(email: str, password: str) -> None:

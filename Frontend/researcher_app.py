@@ -5,6 +5,10 @@ import os
 import flet as ft
 import requests
 from supabase import create_client
+from dotenv import load_dotenv
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(REPO_ROOT / ".env")
 
 
 BACKEND_URL = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
