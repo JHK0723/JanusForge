@@ -5,9 +5,7 @@ import sys
 import optuna
 
 # Add project root (JanusForge) to Python path
-sys.path.append(
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 
 from dotenv import load_dotenv
 from pathlib import Path
@@ -33,12 +31,13 @@ METRIC_PATTERN = re.compile(r"METRIC\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)")
 
 
 def _run_training_subprocess(workspace: str):
+    workspace_path = os.path.abspath(workspace)
     env = os.environ.copy()
-    env["DATA_PATH"] = workspace
+    env["DATA_PATH"] = workspace_path
 
     process = subprocess.Popen(
         ["python", "train.py"],
-        cwd=workspace,
+        cwd=workspace_path,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -62,11 +61,7 @@ def _run_training_subprocess(workspace: str):
 
 def run_single_trial(job_id: str, code: str, workspace: str):
     study_name = f"job_{job_id}_study"
-    study = optuna.create_study(
-        study_name=study_name,
-        storage=DB,
-        load_if_exists=True
-    )
+    study = optuna.create_study(study_name=study_name, storage=DB, load_if_exists=True)
 
     trial = study.ask()
     script_path = os.path.join(workspace, "train.py")
