@@ -11,7 +11,7 @@ def _resolve_dataset_file() -> Path:
     if not data_root.exists():
         raise FileNotFoundError(f"DATA_PATH does not exist: {data_root}")
 
-    preferred = data_root / "xor_dataset.csv"
+    preferred = data_root / "Xor_Dataset.csv"
     if preferred.exists():
         return preferred
 
