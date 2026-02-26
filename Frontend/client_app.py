@@ -6,7 +6,7 @@ import flet as ft
 from Engine.worker_service import WorkerService
 
 
-def main(page: ft.Page):
+def main(page: ft.Page, auto_start: bool = False):
     page.title = "GridCampus Worker Client"
     page.window_width = 900
     page.window_height = 700
@@ -18,7 +18,9 @@ def main(page: ft.Page):
     backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me")
 
     worker_identity = ft.Text("Worker ID: -", size=14)
-    connection_state = ft.Text("Connection: Disconnected", size=16, weight=ft.FontWeight.W_600)
+    connection_state = ft.Text(
+        "Connection: Disconnected", size=16, weight=ft.FontWeight.W_600
+    )
     current_job = ft.Text("Current job: -", size=16)
     phase = ft.Text("Phase: INIT", size=16)
     heartbeat = ft.Text("Last heartbeat: -", size=14)
@@ -51,11 +53,21 @@ def main(page: ft.Page):
 
     toggle.on_change = on_toggle
 
+    def start_participation():
+        if toggle.value:
+            return
+        toggle.value = True
+        status_message.value = "Status: connecting..."
+        page.update()
+        threading.Thread(target=run_start, daemon=True).start()
+
     def render_state():
         st = service.get_state()
         worker_id = st.get("worker_id")
         worker_identity.value = f"Worker ID: {worker_id[:8] if worker_id else '-'}"
-        connection_state.value = f"Connection: {'Connected' if st.get('running') else 'Disconnected'}"
+        connection_state.value = (
+            f"Connection: {'Connected' if st.get('running') else 'Disconnected'}"
+        )
         current_job.value = f"Current job: {st.get('current_job_id') or '-'}"
         phase.value = f"Phase: {st.get('phase') or '-'}"
         hb = st.get("last_heartbeat")
@@ -110,9 +122,11 @@ def main(page: ft.Page):
         )
     )
 
+    if auto_start:
+        start_participation()
+
     page.run_task(auto_refresh)
 
 
 if __name__ == "__main__":
     ft.app(target=main)
-
