@@ -3,7 +3,7 @@ import google.generativeai as genai
 import re
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Depends
+from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form
 from pydantic import BaseModel
 
 from database import supabase
@@ -28,6 +28,26 @@ if not GEMINI_API_KEY:
 app = FastAPI(title="JanusForge Backend", version="1.0")
 
 genai.configure(api_key=GEMINI_API_KEY)
+
+JOB_RESULTS_BUCKET = "job-results"
+_bucket_checked = False
+
+
+def ensure_results_bucket():
+    global _bucket_checked
+    if _bucket_checked:
+        return
+
+    try:
+        buckets = supabase.storage.list_buckets()
+        if not any(b.get("name") == JOB_RESULTS_BUCKET for b in buckets):
+            supabase.storage.create_bucket(JOB_RESULTS_BUCKET, {"public": True})
+    except Exception:
+        # Defer to upload errors if storage is unavailable
+        pass
+
+    _bucket_checked = True
+
 
 
 # =====================================================
@@ -366,9 +386,9 @@ def complete_job(request: CompleteJobRequest, user=Depends(get_current_user)):
     if not job_check.data:
         raise HTTPException(status_code=400, detail="Invalid job completion")
 
-    supabase.table("jobs").update({"status": "COMPLETED"}).eq(
-        "id", request.job_id
-    ).execute()
+    supabase.table("jobs").update(
+        {"status": "COMPLETED", "completed_at": datetime.utcnow().isoformat()}
+    ).eq("id", request.job_id).execute()
 
     supabase.table("users").update(
         {"current_job_id": None, "last_seen": datetime.utcnow().isoformat()}
@@ -554,12 +574,94 @@ def dashboard_jobs():
     jobs = (
         supabase.table("jobs")
         .select(
-            "id,researcher_id,status,assigned_to,retry_count,last_error,dataset_size,vram_tag,created_at,last_heartbeat,optuna_study"
+            "id,researcher_id,status,assigned_to,retry_count,last_error,dataset_size,vram_tag,created_at,last_heartbeat,optuna_study,result_metric,result_summary,result_artifacts,completed_at"
         )
         .order("created_at", desc=True)
         .execute()
     )
     return {"jobs": jobs.data}
+
+
+# =====================================================
+# Job Result Upload Endpoint (Protected)
+# =====================================================
+
+
+@app.post("/job_result")
+async def job_result(
+    job_id: str = Form(...),
+    worker_id: str = Form(...),
+    metric: float | None = Form(None),
+    summary: str | None = Form(None),
+    files: list[UploadFile] = File(default=[]),
+    user=Depends(get_current_user),
+):
+    if worker_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Unauthorized result upload")
+
+    job_check = (
+        supabase.table("jobs")
+        .select("id,assigned_to,status,result_artifacts")
+        .eq("id", job_id)
+        .execute()
+    )
+
+    if not job_check.data:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    job = job_check.data[0]
+    if job.get("assigned_to") != worker_id:
+        raise HTTPException(status_code=403, detail="Job not assigned to this worker")
+
+    if job.get("status") not in {"IN_PROGRESS", "COMPLETED"}:
+        raise HTTPException(status_code=400, detail="Job not in a result-eligible state")
+
+    artifacts = job.get("result_artifacts") or []
+
+    uploaded = []
+    ensure_results_bucket()
+    for file in files or []:
+        filename = (file.filename or "").strip()
+        if not filename:
+            continue
+
+        content = await file.read()
+        if not content:
+            continue
+
+        safe_name = filename.replace("\\", "/").split("/")[-1]
+        storage_path = f"{job_id}/{safe_name}"
+        file_options = {"content-type": file.content_type or "application/octet-stream", "x-upsert": "true"}
+
+        try:
+            supabase.storage.from_(JOB_RESULTS_BUCKET).upload(storage_path, content, file_options)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Storage upload failed: {exc}")
+
+        public_url = supabase.storage.from_(JOB_RESULTS_BUCKET).get_public_url(storage_path)
+        uploaded.append(
+            {
+                "name": safe_name,
+                "content_type": file.content_type or "application/octet-stream",
+                "url": public_url,
+            }
+        )
+
+    if uploaded:
+        artifacts = artifacts + uploaded
+
+    update_payload = {}
+    if metric is not None:
+        update_payload["result_metric"] = metric
+    if summary is not None:
+        update_payload["result_summary"] = summary
+    if uploaded:
+        update_payload["result_artifacts"] = artifacts
+
+    if update_payload:
+        supabase.table("jobs").update(update_payload).eq("id", job_id).execute()
+
+    return {"status": "ok", "artifacts": uploaded}
 
 
 @app.get("/dashboard/workers")

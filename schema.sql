@@ -30,7 +30,11 @@ create table if not exists public.jobs (
     last_heartbeat timestamptz,
     retry_count integer not null default 0,
     last_error text,
-    created_at timestamptz not null default now()
+    created_at timestamptz not null default now(),
+    completed_at timestamptz,
+    result_metric double precision,
+    result_summary text,
+    result_artifacts jsonb
 );
 
 create index if not exists idx_jobs_status_created_at on public.jobs(status, created_at);

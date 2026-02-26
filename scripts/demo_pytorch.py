@@ -4,6 +4,7 @@ from pathlib import Path
 import numpy as np
 import torch
 import torch.nn as nn
+import matplotlib.pyplot as plt
 
 
 def _resolve_dataset_file() -> Path:
@@ -46,6 +47,8 @@ class XORNet(nn.Module):
 def main():
     dataset_file = _resolve_dataset_file()
     print(f"Using dataset: {dataset_file}")
+    output_dir = Path(os.getenv("OUTPUT_DIR", ".")).resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     data = np.loadtxt(dataset_file, delimiter=",", skiprows=1)
     if data.shape[1] < 3:
@@ -76,17 +79,41 @@ def main():
     optimizer = torch.optim.SGD(model.parameters(), lr=0.005)
 
     epochs = 200
+    losses = []
     for _ in range(epochs):
         y_hat = model(x_t)
         loss = criterion(y_hat, y_t)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()
+        losses.append(loss.item())
 
     with torch.no_grad():
         y_hat = model(x_t)
         preds = (y_hat > 0.5).float()
         accuracy = (preds == y_t).float().mean().item()
+
+    plt.figure(figsize=(6, 4))
+    plt.plot(losses, color="#0F5EF6", linewidth=2)
+    plt.title("Training Loss")
+    plt.xlabel("Epoch")
+    plt.ylabel("MSE Loss")
+    plt.tight_layout()
+    plt.savefig(output_dir / "loss_curve.png", dpi=140)
+    plt.close()
+
+    plt.figure(figsize=(6, 4))
+    colors = ["#0F5EF6" if val > 0.5 else "#B42318" for val in preds.numpy().flatten()]
+    plt.scatter(x[:, 0], x[:, 1], c=colors)
+    plt.title("Predicted XOR Classes")
+    plt.xlabel("x1")
+    plt.ylabel("x2")
+    plt.tight_layout()
+    plt.savefig(output_dir / "predictions.png", dpi=140)
+    plt.close()
+
+    with open(output_dir / "summary.txt", "w", encoding="utf-8") as f:
+        f.write(f"Training accuracy: {accuracy:.6f}\n")
 
     print(f"Training accuracy: {accuracy:.6f}")
     print(f"METRIC={accuracy:.6f}")

@@ -28,12 +28,17 @@ if not DB:
     raise Exception("[DB ERROR] SUPABASE_URI missing.")
 
 METRIC_PATTERN = re.compile(r"METRIC\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)")
+ALLOWED_ARTIFACT_EXTS = {".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".log", ".txt"}
 
 
-def _run_training_subprocess(workspace: str):
+def _run_training_subprocess(workspace: str, log_path: str):
     workspace_path = os.path.abspath(workspace)
+    output_dir = os.path.join(workspace_path, "outputs")
+    os.makedirs(output_dir, exist_ok=True)
+
     env = os.environ.copy()
     env["DATA_PATH"] = workspace_path
+    env["OUTPUT_DIR"] = output_dir
 
     process = subprocess.Popen(
         ["python", "train.py"],
@@ -46,14 +51,16 @@ def _run_training_subprocess(workspace: str):
     )
 
     last_metric = None
-    for line in process.stdout:
-        print(line.rstrip())
-        match = METRIC_PATTERN.search(line)
-        if match:
-            try:
-                last_metric = float(match.group(1))
-            except ValueError:
-                pass
+    with open(log_path, "w", encoding="utf-8") as log_file:
+        for line in process.stdout:
+            print(line.rstrip())
+            log_file.write(line)
+            match = METRIC_PATTERN.search(line)
+            if match:
+                try:
+                    last_metric = float(match.group(1))
+                except ValueError:
+                    pass
 
     process.wait()
     return process.returncode, last_metric
@@ -65,19 +72,29 @@ def run_single_trial(job_id: str, code: str, workspace: str):
 
     trial = study.ask()
     script_path = os.path.join(workspace, "train.py")
+    output_dir = os.path.join(workspace, "outputs")
+    os.makedirs(output_dir, exist_ok=True)
+    log_path = os.path.join(output_dir, "train.log")
 
     with open(script_path, "w") as f:
         f.write(code)
 
-    returncode, metric = _run_training_subprocess(workspace)
+    returncode, metric = _run_training_subprocess(workspace, log_path)
 
     if returncode != 0:
         study.tell(trial, state=optuna.trial.TrialState.FAIL)
-        return False, None, f"Training exited with code {returncode}"
+        return False, None, f"Training exited with code {returncode}", []
 
     if metric is None:
         study.tell(trial, state=optuna.trial.TrialState.FAIL)
-        return False, None, "No METRIC=<float> found in stdout"
+        return False, None, "No METRIC=<float> found in stdout", []
 
     study.tell(trial, metric)
-    return True, metric, None
+    artifacts = []
+    if os.path.isdir(output_dir):
+        for name in os.listdir(output_dir):
+            path = os.path.join(output_dir, name)
+            ext = os.path.splitext(name)[1].lower()
+            if os.path.isfile(path) and ext in ALLOWED_ARTIFACT_EXTS:
+                artifacts.append(path)
+    return True, metric, None, artifacts

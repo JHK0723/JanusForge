@@ -54,13 +54,22 @@ class JobWatcher:
             )
             self.client.worker_presence(participating=True, current_job_id=job_id, online=True, hw=self.hw)
 
-            ok, metric, error = run_single_trial(
+            ok, metric, error, artifacts = run_single_trial(
                 job_id=job_id,
                 code=job["code_string"],
                 workspace=workspace
             )
 
             if ok:
+                try:
+                    self.client.upload_job_result(
+                        job_id=job_id,
+                        metric=metric,
+                        summary="Training completed successfully.",
+                        artifact_paths=artifacts,
+                    )
+                except Exception as exc:
+                    print(f"[WATCHER {self.worker_name}] Result upload failed: {exc}")
                 self.client.complete_job(job_id)
                 self._emit(phase="COMPLETED", last_metric=metric, message=f"Completed {job_id}")
                 print(f"[WATCHER {self.worker_name}] Job {job_id} complete, METRIC={metric}")

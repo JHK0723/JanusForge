@@ -106,6 +106,63 @@ class BackendClient:
         r.raise_for_status()
         return r.json()
 
+    def upload_job_result(self, job_id, metric=None, summary=None, artifact_paths=None):
+        files = []
+        handles = []
+
+        artifact_paths = artifact_paths or []
+        for path in artifact_paths:
+            if not path:
+                continue
+            filename = os.path.basename(path)
+            content_type = _guess_content_type(filename)
+            handle = open(path, "rb")
+            handles.append(handle)
+            files.append(("files", (filename, handle, content_type)))
+
+        data = {
+            "job_id": job_id,
+            "worker_id": self.worker_id,
+        }
+        if metric is not None:
+            data["metric"] = str(metric)
+        if summary:
+            data["summary"] = summary
+
+        try:
+            r = requests.post(
+                f"{self.backend_url}/job_result",
+                headers=self._headers(),
+                data=data,
+                files=files,
+                timeout=60,
+            )
+            r.raise_for_status()
+            return r.json()
+        finally:
+            for handle in handles:
+                try:
+                    handle.close()
+                except Exception:
+                    pass
+
+
+def _guess_content_type(filename: str) -> str:
+    name = filename.lower()
+    if name.endswith(".png"):
+        return "image/png"
+    if name.endswith(".jpg") or name.endswith(".jpeg"):
+        return "image/jpeg"
+    if name.endswith(".svg"):
+        return "image/svg+xml"
+    if name.endswith(".gif"):
+        return "image/gif"
+    if name.endswith(".webp"):
+        return "image/webp"
+    if name.endswith(".log") or name.endswith(".txt"):
+        return "text/plain"
+    return "application/octet-stream"
+
     def worker_presence(self, participating, current_job_id=None, online=True, hw=None):
         payload = {
             "worker_id": self.worker_id,

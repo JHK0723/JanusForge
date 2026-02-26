@@ -7,6 +7,7 @@ import flet as ft
 import requests
 from dotenv import load_dotenv
 from supabase import create_client
+import json
 
 from Engine.worker_service import WorkerService
 
@@ -14,6 +15,24 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(REPO_ROOT / ".env")
 
 BACKEND_URL = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
+
+PALETTE = {
+    "bg": "#E9EDF2",
+    "bg_alt": "#F6F8FA",
+    "surface": "#FFFFFF",
+    "surface_alt": "#F8FAFC",
+    "border": "#D7DEE7",
+    "border_strong": "#C6CFD9",
+    "text": "#0B1220",
+    "text_muted": "#4B5B6B",
+    "text_subtle": "#6B7A8A",
+    "primary": "#0F5EF6",
+    "primary_dark": "#0B4FD0",
+    "success": "#12824B",
+    "info": "#0E7490",
+    "danger": "#B42318",
+}
+RADIUS = 12
 
 
 def fetch_jobs(backend_url: str):
@@ -26,6 +45,12 @@ def fetch_workers(backend_url: str):
     r = requests.get(f"{backend_url}/dashboard/workers", timeout=10)
     r.raise_for_status()
     return r.json().get("workers", [])
+
+
+def fetch_text_asset(url: str) -> str:
+    r = requests.get(url, timeout=15)
+    r.raise_for_status()
+    return r.text
 
 
 def login_researcher(email: str, password: str) -> str:
@@ -61,21 +86,26 @@ def submit_job(
     return resp.json()
 
 
-def _metric_card(title: str, value: str, accent: str = "#2563EB") -> ft.Container:
+def _metric_card(title: str, value: str, accent: str = PALETTE["primary"]) -> ft.Container:
     return ft.Container(
         content=ft.Column(
             controls=[
-                ft.Container(height=3, bgcolor=accent, border_radius=4),
-                ft.Text(title, size=12, color="#475569", weight=ft.FontWeight.W_500),
-                ft.Text(value, size=22, color="#0F172A", weight=ft.FontWeight.BOLD),
+                ft.Row(
+                    controls=[
+                        ft.Container(width=6, height=6, bgcolor=accent, border_radius=6),
+                        ft.Text(title, size=12, color=PALETTE["text_subtle"], weight=ft.FontWeight.W_500),
+                    ],
+                    spacing=6,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Text(value, size=22, color=PALETTE["text"], weight=ft.FontWeight.W_700),
             ],
-            spacing=2,
+            spacing=6,
         ),
-        bgcolor="#FFFFFF",
-        border=ft.border.all(1, "#E2E8F0"),
-        border_radius=14,
-        padding=14,
-        shadow=ft.BoxShadow(blur_radius=16, color="#1E293B14", spread_radius=0),
+        bgcolor=PALETTE["surface"],
+        border=ft.border.all(1, PALETTE["border"]),
+        border_radius=RADIUS,
+        padding=16,
         ink=True,
     )
 
@@ -88,15 +118,20 @@ def _section(title: str, subtitle: str, controls: list[ft.Control]) -> ft.Contai
                     content=ft.Row(
                         controls=[
                             ft.Text(
-                                title, size=18, weight=ft.FontWeight.W_600, color="#0F172A"
+                                title, size=17, weight=ft.FontWeight.W_600, color=PALETTE["text"]
                             ),
-                            ft.Text(subtitle, size=12, color="#64748B"),
+                            ft.Container(
+                                content=ft.Text(subtitle, size=12, color=PALETTE["text_subtle"]),
+                                bgcolor=PALETTE["surface_alt"],
+                                border=ft.border.all(1, PALETTE["border"]),
+                                border_radius=20,
+                                padding=ft.padding.symmetric(horizontal=10, vertical=4),
+                            ),
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                     ),
                     padding=ft.padding.symmetric(horizontal=6, vertical=2),
-                    bgcolor="#F8FAFC",
-                    border_radius=8,
+                    bgcolor=PALETTE["surface"],
                 ),
                 ft.Container(height=6),
                 *controls,
@@ -104,10 +139,10 @@ def _section(title: str, subtitle: str, controls: list[ft.Control]) -> ft.Contai
             spacing=10,
             tight=True,
         ),
-        bgcolor="#FFFFFF",
-        border=ft.border.all(1, "#E2E8F0"),
-        border_radius=16,
-        padding=16,
+        bgcolor=PALETTE["surface"],
+        border=ft.border.all(1, PALETTE["border"]),
+        border_radius=RADIUS,
+        padding=18,
     )
 
 
@@ -118,16 +153,16 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
     worker_email = os.getenv("WORKER_EMAIL", "(not set)")
     backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me")
 
-    worker_identity = ft.Text("Worker ID: -", size=14, color="#1E293B")
+    worker_identity = ft.Text("Worker ID: -", size=14, color=PALETTE["text"])
     connection_state = ft.Text(
-        "Connection: Disconnected", size=16, weight=ft.FontWeight.W_600, color="#0F172A"
+        "Connection: Disconnected", size=16, weight=ft.FontWeight.W_600, color=PALETTE["text"]
     )
-    current_job = ft.Text("Current job: -", size=14, color="#1E293B")
-    phase = ft.Text("Phase: INIT", size=14, color="#1E293B")
-    heartbeat = ft.Text("Last heartbeat: -", size=13, color="#475569")
-    last_metric = ft.Text("Last metric: -", size=13, color="#475569")
-    status_message = ft.Text("Status: Idle", size=13, color="#475569")
-    hardware_text = ft.Text("", size=13, color="#334155")
+    current_job = ft.Text("Current job: -", size=14, color=PALETTE["text"])
+    phase = ft.Text("Phase: INIT", size=14, color=PALETTE["text"])
+    heartbeat = ft.Text("Last heartbeat: -", size=13, color=PALETTE["text_muted"])
+    last_metric = ft.Text("Last metric: -", size=13, color=PALETTE["text_muted"])
+    status_message = ft.Text("Status: Idle", size=13, color=PALETTE["text_muted"])
+    hardware_text = ft.Text("", size=13, color=PALETTE["text_subtle"])
     connect_spinner = ft.ProgressRing(width=18, height=18, visible=False, stroke_width=2)
 
     connect_button = ft.ElevatedButton(
@@ -163,7 +198,7 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
             connect_button.text = "Disconnect"
             connect_button.icon = ft.Icons.POWER_SETTINGS_NEW
             connect_button.style = ft.ButtonStyle(
-                bgcolor="#DC2626",
+                bgcolor=PALETTE["danger"],
                 color="#FFFFFF",
                 shape=ft.RoundedRectangleBorder(radius=10),
                 padding=ft.padding.symmetric(horizontal=20, vertical=14),
@@ -173,7 +208,7 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
             connect_button.text = "Connect"
             connect_button.icon = ft.Icons.PLAY_CIRCLE_OUTLINE
             connect_button.style = ft.ButtonStyle(
-                bgcolor="#2563EB",
+                bgcolor=PALETTE["primary"],
                 color="#FFFFFF",
                 shape=ft.RoundedRectangleBorder(radius=10),
                 padding=ft.padding.symmetric(horizontal=20, vertical=14),
@@ -225,8 +260,8 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
         icon=ft.Icons.REFRESH,
         style=ft.ButtonStyle(
             shape=ft.RoundedRectangleBorder(radius=10),
-            color="#0F172A",
-            side=ft.BorderSide(1, "#CBD5E1"),
+            color=PALETTE["text"],
+            side=ft.BorderSide(1, PALETTE["border_strong"]),
         ),
     )
 
@@ -243,8 +278,8 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
     worker_metrics = ft.Row(
         controls=[
             _metric_card("Connection", "Disconnected"),
-            _metric_card("Phase", "INIT", accent="#0EA5E9"),
-            _metric_card("Current Job", "-", accent="#14B8A6"),
+            _metric_card("Phase", "INIT", accent=PALETTE["info"]),
+            _metric_card("Current Job", "-", accent=PALETTE["success"]),
         ],
         wrap=True,
         spacing=12,
@@ -273,8 +308,8 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
 
         worker_metrics.controls = [
             _metric_card("Connection", "Connected" if running else "Disconnected"),
-            _metric_card("Phase", str(st.get("phase") or "-"), accent="#0EA5E9"),
-            _metric_card("Current Job", str(st.get("current_job_id") or "-"), accent="#14B8A6"),
+            _metric_card("Phase", str(st.get("phase") or "-"), accent=PALETTE["info"]),
+            _metric_card("Current Job", str(st.get("current_job_id") or "-"), accent=PALETTE["success"]),
         ]
 
         if action["value"] == "connecting" and running:
@@ -317,8 +352,12 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
                             spacing=10,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
-                        ft.Text(f"Worker email (env): {worker_email}", size=13, color="#475569"),
-                        ft.Text(f"Backend URL: {backend_url}", size=13, color="#475569"),
+                        ft.Text(
+                            f"Worker email (env): {worker_email}", size=13, color=PALETTE["text_subtle"]
+                        ),
+                        ft.Text(
+                            f"Backend URL: {backend_url}", size=13, color=PALETTE["text_subtle"]
+                        ),
                         connection_state,
                         worker_identity,
                         current_job,
@@ -326,7 +365,7 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
                         heartbeat,
                         last_metric,
                         status_message,
-                        ft.Divider(color="#E2E8F0"),
+                        ft.Divider(color=PALETTE["border"]),
                         hardware_text,
                     ],
                 ),
@@ -339,22 +378,15 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
 
 
 def _build_researcher_tab(page: ft.Page) -> ft.Control:
-    status_text = ft.Text("Loading...", size=13, color="#475569")
-    submission_status = ft.Text("", size=13, color="#334155")
+    status_text = ft.Text("Loading...", size=13, color=PALETTE["text_subtle"])
+    submission_status = ft.Text("", size=13, color=PALETTE["text_muted"])
 
-    backend_field = ft.TextField(
-        label="Backend URL",
-        value=BACKEND_URL,
-        width=520,
-        border_radius=10,
-        focused_border_color="#2563EB",
-    )
     researcher_email_field = ft.TextField(
         label="Researcher Email",
         value=os.getenv("RESEARCHER_EMAIL", ""),
         width=320,
         border_radius=10,
-        focused_border_color="#2563EB",
+        focused_border_color=PALETTE["primary"],
     )
     researcher_password_field = ft.TextField(
         label="Researcher Password",
@@ -363,39 +395,41 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         can_reveal_password=True,
         width=320,
         border_radius=10,
-        focused_border_color="#2563EB",
+        focused_border_color=PALETTE["primary"],
     )
     dataset_url_field = ft.TextField(
         label="Dataset URL (Google Drive)",
         value=os.getenv("DEMO_DATASET_URL", ""),
         width=900,
         border_radius=10,
-        focused_border_color="#2563EB",
+        focused_border_color=PALETTE["primary"],
     )
     dataset_size_field = ft.TextField(
         label="Dataset Size",
         value="1",
         width=180,
         border_radius=10,
-        focused_border_color="#2563EB",
+        focused_border_color=PALETTE["primary"],
     )
-    selected_code_file = ft.Text("Code file: none selected", size=13, color="#475569")
+    selected_code_file = ft.Text("Code file: none selected", size=13, color=PALETTE["text_subtle"])
     selected_code_string = {"value": ""}
 
     jobs_table = ft.DataTable(
         columns=[
+            ft.DataColumn(label=ft.Text("View")),
             ft.DataColumn(label=ft.Text("Job ID")),
             ft.DataColumn(label=ft.Text("Status")),
             ft.DataColumn(label=ft.Text("Assigned To")),
             ft.DataColumn(label=ft.Text("Retries")),
             ft.DataColumn(label=ft.Text("Last Error")),
+            ft.DataColumn(label=ft.Text("Result")),
             ft.DataColumn(label=ft.Text("Dataset Size")),
             ft.DataColumn(label=ft.Text("VRAM")),
             ft.DataColumn(label=ft.Text("Created At")),
             ft.DataColumn(label=ft.Text("Last Heartbeat")),
         ],
         rows=[],
-        heading_row_color="#F1F5F9",
+        heading_row_color=PALETTE["surface_alt"],
         data_row_min_height=40,
         data_row_max_height=46,
     )
@@ -415,22 +449,59 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             ft.DataColumn(label=ft.Text("Last Seen")),
         ],
         rows=[],
-        heading_row_color="#F1F5F9",
+        heading_row_color=PALETTE["surface_alt"],
         data_row_min_height=40,
         data_row_max_height=46,
     )
 
-    summary = ft.Text("", size=14, weight=ft.FontWeight.W_600, color="#0F172A")
+    summary = ft.Text("", size=14, weight=ft.FontWeight.W_600, color=PALETTE["text"])
     refresh_ring = ft.ProgressRing(width=18, height=18, stroke_width=2, visible=False)
     stat_cards = ft.Row(
         controls=[
             _metric_card("Total Jobs", "0"),
-            _metric_card("Running", "0", accent="#0EA5E9"),
-            _metric_card("Online Workers", "0", accent="#16A34A"),
+            _metric_card("Running", "0", accent=PALETTE["info"]),
+            _metric_card("Online Workers", "0", accent=PALETTE["success"]),
         ],
         wrap=True,
         spacing=12,
     )
+
+    leaderboard_header = ft.Row(
+        controls=[
+            ft.Text("Top Results", size=13, weight=ft.FontWeight.W_600, color=PALETTE["text"]),
+            ft.Text("Completed jobs ranked by metric.", size=12, color=PALETTE["text_subtle"]),
+        ],
+        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+    )
+    leaderboard_rows = ft.Column(spacing=6)
+
+    selected_job_id = {"value": None}
+    jobs_cache = {"value": []}
+    log_url = {"value": None}
+
+    result_metric = ft.Text("Metric: -", size=13, color=PALETTE["text"])
+    result_status = ft.Text("Status: -", size=13, color=PALETTE["text"])
+    result_summary = ft.Text("Summary: -", size=13, color=PALETTE["text_muted"])
+    result_error = ft.Text("Last error: -", size=12, color=PALETTE["text_subtle"])
+    result_log_field = ft.TextField(
+        value="",
+        multiline=True,
+        read_only=True,
+        min_lines=6,
+        max_lines=10,
+        border_radius=10,
+    )
+    result_images = ft.Row(wrap=True, spacing=12)
+    load_log_button = ft.OutlinedButton(
+        "Load Log",
+        icon=ft.Icons.DESCRIPTION_OUTLINED,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            color=PALETTE["text"],
+            side=ft.BorderSide(1, PALETTE["border_strong"]),
+        ),
+    )
+    load_log_button.disabled = True
 
     def on_pick_file(e):
         if not e.files:
@@ -456,8 +527,73 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
     picker = ft.FilePicker(on_result=on_pick_file)
     page.overlay.append(picker)
 
+    def _parse_artifacts(value):
+        if not value:
+            return []
+        if isinstance(value, list):
+            return value
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+                return parsed if isinstance(parsed, list) else []
+            except Exception:
+                return []
+        return []
+
+    def _select_job(job_id: str, auto_load_log: bool = True):
+        selected_job_id["value"] = job_id
+        job = next((j for j in jobs_cache["value"] if j.get("id") == job_id), None)
+        if not job:
+            return
+
+        metric = job.get("result_metric")
+        result_metric.value = f"Metric: {metric if metric is not None else '-'}"
+        result_status.value = f"Status: {job.get('status') or '-'}"
+        result_summary.value = f"Summary: {job.get('result_summary') or '-'}"
+        result_error.value = f"Last error: {job.get('last_error') or '-'}"
+
+        artifacts = _parse_artifacts(job.get("result_artifacts"))
+        images = [a for a in artifacts if str(a.get("content_type", "")).startswith("image/")]
+        result_images.controls = [
+            ft.Container(
+                content=ft.Image(src=a.get("url", ""), width=300, height=200, fit=ft.ImageFit.CONTAIN),
+                bgcolor=PALETTE["surface_alt"],
+                border=ft.border.all(1, PALETTE["border"]),
+                border_radius=10,
+                padding=8,
+            )
+            for a in images
+        ]
+
+        log_artifact = next(
+            (
+                a
+                for a in artifacts
+                if a.get("content_type") == "text/plain"
+                or str(a.get("name", "")).lower().endswith((".log", ".txt"))
+            ),
+            None,
+        )
+        log_url["value"] = log_artifact.get("url") if log_artifact else None
+        load_log_button.disabled = log_url["value"] is None
+        result_log_field.value = "" if log_url["value"] else "No log available."
+        if auto_load_log and log_url["value"]:
+            _load_log(None)
+        page.update()
+
+    def _load_log(_):
+        if not log_url["value"]:
+            return
+        try:
+            text = fetch_text_asset(log_url["value"])
+            result_log_field.value = text[:8000]
+        except Exception as exc:
+            result_log_field.value = f"Failed to load log: {exc}"
+        page.update()
+
+    load_log_button.on_click = _load_log
+
     def do_submit(_):
-        backend_url = backend_field.value.strip().rstrip("/")
         email = researcher_email_field.value.strip()
         password = researcher_password_field.value
         dataset_url = dataset_url_field.value.strip()
@@ -467,8 +603,8 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             page.update()
             return
 
-        if not backend_url or not email or not password or not dataset_url:
-            submission_status.value = "Backend URL, credentials, and dataset URL are required"
+        if not email or not password or not dataset_url:
+            submission_status.value = "Credentials and dataset URL are required"
             page.update()
             return
 
@@ -485,7 +621,7 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         try:
             token = login_researcher(email, password)
             result = submit_job(
-                backend_url=backend_url,
+                backend_url=BACKEND_URL,
                 token=token,
                 code_string=selected_code_string["value"],
                 dataset_url=dataset_url,
@@ -500,27 +636,40 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         page.update()
 
     def render_tables():
-        backend_url = backend_field.value.strip().rstrip("/")
-        if not backend_url:
-            status_text.value = "Backend URL missing"
-            page.update()
-            return
-
         refresh_ring.visible = True
         page.update()
 
         try:
-            jobs = fetch_jobs(backend_url)
-            workers = fetch_workers(backend_url)
+            jobs = fetch_jobs(BACKEND_URL)
+            workers = fetch_workers(BACKEND_URL)
         except Exception as exc:
             status_text.value = f"Backend error: {exc}"
             refresh_ring.visible = False
             page.update()
             return
 
+        jobs_cache["value"] = jobs
+
+        def _make_select_handler(job_id: str | None):
+            if not job_id:
+                return None
+            return lambda e: _select_job(job_id)
+
         jobs_table.rows = [
             ft.DataRow(
                 cells=[
+                    ft.DataCell(
+                        ft.OutlinedButton(
+                            "View",
+                            icon=ft.Icons.VISIBILITY_OUTLINED,
+                            on_click=_make_select_handler(j.get("id")),
+                            style=ft.ButtonStyle(
+                                shape=ft.RoundedRectangleBorder(radius=10),
+                                color=PALETTE["text"],
+                                side=ft.BorderSide(1, PALETTE["border_strong"]),
+                            ),
+                        )
+                    ),
                     ft.DataCell(ft.Text(str(j.get("id", ""))[:8])),
                     ft.DataCell(ft.Text(str(j.get("status", "")))),
                     ft.DataCell(
@@ -528,14 +677,62 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                     ),
                     ft.DataCell(ft.Text(str(j.get("retry_count", 0)))),
                     ft.DataCell(ft.Text(str(j.get("last_error", "-"))[:50])),
+                    ft.DataCell(
+                        ft.Text(
+                            str(j.get("result_metric"))
+                            if j.get("result_metric") is not None
+                            else "-"
+                        )
+                    ),
                     ft.DataCell(ft.Text(str(j.get("dataset_size", "")))),
                     ft.DataCell(ft.Text(str(j.get("vram_tag", "")))),
                     ft.DataCell(ft.Text(str(j.get("created_at", ""))[:19])),
                     ft.DataCell(ft.Text(str(j.get("last_heartbeat", "-"))[:19])),
-                ]
+                ],
             )
             for j in jobs
         ]
+
+        completed = [
+            j
+            for j in jobs
+            if j.get("status") == "COMPLETED" and j.get("result_metric") is not None
+        ]
+        completed_sorted = sorted(
+            completed, key=lambda item: item.get("result_metric") or 0.0, reverse=True
+        )[:5]
+        leaderboard_rows.controls = [
+            ft.Container(
+                content=ft.Row(
+                    controls=[
+                        ft.Text(str(item.get("id", ""))[:8], size=12, color=PALETTE["text"]),
+                        ft.Text(
+                            f"metric={item.get('result_metric')}",
+                            size=12,
+                            color=PALETTE["text_subtle"],
+                        ),
+                        ft.Text(
+                            str(item.get("completed_at", ""))[:19] or "-",
+                            size=12,
+                            color=PALETTE["text_subtle"],
+                        ),
+                    ],
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                padding=ft.padding.symmetric(horizontal=8, vertical=6),
+                bgcolor=PALETTE["surface_alt"],
+                border=ft.border.all(1, PALETTE["border"]),
+                border_radius=8,
+            )
+            for item in completed_sorted
+        ]
+        if not leaderboard_rows.controls:
+            leaderboard_rows.controls = [
+                ft.Text("No completed jobs with metrics yet.", size=12, color=PALETTE["text_subtle"])
+            ]
+
+        if selected_job_id["value"]:
+            _select_job(selected_job_id["value"], auto_load_log=False)
 
         workers_table.rows = [
             ft.DataRow(
@@ -566,8 +763,8 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
 
         stat_cards.controls = [
             _metric_card("Total Jobs", str(len(jobs))),
-            _metric_card("Running", str(running), accent="#0EA5E9"),
-            _metric_card("Online Workers", str(online), accent="#16A34A"),
+            _metric_card("Running", str(running), accent=PALETTE["info"]),
+            _metric_card("Online Workers", str(online), accent=PALETTE["success"]),
         ]
         summary.value = (
             f"Jobs: total={len(jobs)} running={running} pending={pending} failed={failed} | "
@@ -583,8 +780,8 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         on_click=lambda _: render_tables(),
         style=ft.ButtonStyle(
             shape=ft.RoundedRectangleBorder(radius=10),
-            color="#0F172A",
-            side=ft.BorderSide(1, "#CBD5E1"),
+            color=PALETTE["text"],
+            side=ft.BorderSide(1, PALETTE["border_strong"]),
         ),
     )
 
@@ -602,7 +799,6 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                     "Researcher Dashboard",
                     "Submit jobs from local Python files and monitor worker/job state.",
                     [
-                        backend_field,
                         ft.Row(controls=[researcher_email_field, researcher_password_field], wrap=True),
                         dataset_url_field,
                         ft.Row(
@@ -617,7 +813,7 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                                         allow_multiple=False,
                                     ),
                                     style=ft.ButtonStyle(
-                                        bgcolor="#0EA5E9",
+                                        bgcolor=PALETTE["primary_dark"],
                                         color="#FFFFFF",
                                         shape=ft.RoundedRectangleBorder(radius=10),
                                     ),
@@ -627,7 +823,7 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                                     icon=ft.Icons.SEND,
                                     on_click=do_submit,
                                     style=ft.ButtonStyle(
-                                        bgcolor="#2563EB",
+                                        bgcolor=PALETTE["primary"],
                                         color="#FFFFFF",
                                         shape=ft.RoundedRectangleBorder(radius=10),
                                     ),
@@ -640,6 +836,23 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                     ],
                 ),
                 stat_cards,
+                _section(
+                    "Result Leaderboard",
+                    "Top completed jobs ranked by metric.",
+                    [leaderboard_header, leaderboard_rows],
+                ),
+                _section(
+                    "Job Results",
+                    "Use View in the jobs table to load final metrics, logs, and plots.",
+                    [
+                        ft.Row(controls=[result_metric, result_status, result_error], wrap=True),
+                        result_summary,
+                        ft.Text("Plots", size=12, color=PALETTE["text_subtle"]),
+                        result_images,
+                        ft.Row(controls=[load_log_button], spacing=8),
+                        result_log_field,
+                    ],
+                ),
                 ft.Row(
                     controls=[summary, ft.Row(controls=[refresh_now_button, refresh_ring], spacing=8)],
                     wrap=True,
@@ -669,11 +882,11 @@ def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool
     page.window_width = 1440
     page.window_height = 920
     page.scroll = ft.ScrollMode.AUTO
-    page.padding = 20
-    page.bgcolor = "#F8FAFC"
+    page.padding = 0
+    page.bgcolor = PALETTE["bg"]
     page.theme_mode = ft.ThemeMode.LIGHT
     page.theme = ft.Theme(
-        color_scheme_seed="#2563EB",
+        color_scheme_seed=PALETTE["primary"],
         font_family="Segoe UI",
         visual_density=ft.VisualDensity.COMFORTABLE,
     )
@@ -686,10 +899,10 @@ def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool
     tabs = ft.Tabs(
         selected_index=selected_index,
         animation_duration=280,
-        divider_color="#CBD5E1",
-        indicator_color="#2563EB",
-        label_color="#0F172A",
-        unselected_label_color="#64748B",
+        divider_color=PALETTE["border"],
+        indicator_color=PALETTE["primary"],
+        label_color=PALETTE["text"],
+        unselected_label_color=PALETTE["text_subtle"],
         tabs=[
             ft.Tab(
                 text="Researcher",
@@ -705,27 +918,91 @@ def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool
         expand=1,
     )
 
+    backend_host = BACKEND_URL.replace("https://", "").replace("http://", "")
+
     page.add(
-        ft.Column(
-            controls=[
-                ft.Container(
-                    content=ft.Column(
-                        controls=[
-                            ft.Text("JanusForge", size=30, weight=ft.FontWeight.BOLD, color="#0F172A"),
-                            ft.Text(
-                                "Single control panel for researcher operations and worker participation.",
-                                size=14,
-                                color="#475569",
-                            ),
-                        ],
-                        spacing=2,
-                    ),
-                    padding=ft.padding.only(bottom=8),
-                ),
-                tabs,
-            ],
-            spacing=12,
+        ft.Container(
             expand=True,
+            gradient=ft.LinearGradient(
+                begin=ft.Alignment(-1, -1),
+                end=ft.Alignment(1, 1),
+                colors=[PALETTE["bg"], "#F5F7FA", "#EEF2F6"],
+            ),
+            content=ft.Container(
+                padding=ft.padding.symmetric(horizontal=28, vertical=22),
+                content=ft.Column(
+                    controls=[
+                        ft.Container(
+                            content=ft.Row(
+                                controls=[
+                                    ft.Column(
+                                        controls=[
+                                            ft.Text(
+                                                "JanusForge",
+                                                size=28,
+                                                weight=ft.FontWeight.W_700,
+                                                color=PALETTE["text"],
+                                            ),
+                                            ft.Text(
+                                                "Unified control center for researcher operations and worker participation.",
+                                                size=13,
+                                                color=PALETTE["text_subtle"],
+                                            ),
+                                        ],
+                                        spacing=2,
+                                    ),
+                                    ft.Row(
+                                        controls=[
+                                            ft.Container(
+                                                content=ft.Row(
+                                                    controls=[
+                                                        ft.Icon(
+                                                            ft.Icons.CLOUD_OUTLINED,
+                                                            size=16,
+                                                            color=PALETTE["text_subtle"],
+                                                        ),
+                                                        ft.Text(
+                                                            backend_host,
+                                                            size=12,
+                                                            color=PALETTE["text_subtle"],
+                                                        ),
+                                                    ],
+                                                    spacing=6,
+                                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                                ),
+                                                border=ft.border.all(1, PALETTE["border"]),
+                                                border_radius=20,
+                                                padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                                                bgcolor=PALETTE["surface"],
+                                            ),
+                                            ft.Container(
+                                                content=ft.Text(
+                                                    "Enterprise",
+                                                    size=12,
+                                                    color=PALETTE["primary"],
+                                                    weight=ft.FontWeight.W_600,
+                                                ),
+                                                border=ft.border.all(1, PALETTE["border"]),
+                                                border_radius=20,
+                                                padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                                                bgcolor=PALETTE["surface_alt"],
+                                            ),
+                                        ],
+                                        spacing=10,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                ],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            padding=ft.padding.only(bottom=10),
+                        ),
+                        tabs,
+                    ],
+                    spacing=12,
+                    expand=True,
+                ),
+            ),
         )
     )
 

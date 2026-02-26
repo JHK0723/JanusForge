@@ -4,8 +4,8 @@
 # Install torch & torchvision using CUDA index URL
 # pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 
-torch==2.2.1
-torchvision==0.17.1
+# torch==2.2.1
+# torchvision==0.17.1
 
 # Hyperparameter Optimization (Distributed coordination)
 optuna==3.6.1
@@ -28,6 +28,8 @@ psutil==5.9.8
 numpy==1.26.4
 pandas==2.2.1
 scikit-learn==1.4.1.post1
+matplotlib==3.8.4
+seaborn==0.13.2
 
 # HTTP support (safe dependency for APIs)
 requests==2.31.0
