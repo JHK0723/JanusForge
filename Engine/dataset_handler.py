@@ -39,6 +39,8 @@ def download_dataset(job_id, url=None):
         quiet=False,
         fuzzy=True
     )
+    if not downloaded_file or not os.path.exists(downloaded_file):
+        raise RuntimeError("Dataset download failed.")
 
     # Detect if zip file
     if zipfile.is_zipfile(downloaded_file):
