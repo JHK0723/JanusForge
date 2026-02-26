@@ -4,7 +4,7 @@ import requests
 import flet as ft
 
 
-BACKEND_URL = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+BACKEND_URL = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
 
 
 def fetch_jobs():
@@ -143,3 +143,4 @@ def main(page: ft.Page):
 
 if __name__ == "__main__":
     ft.app(target=main)
+

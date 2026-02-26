@@ -1,5 +1,5 @@
 import requests
 
-response = requests.post("http://127.0.0.1:8000/recover_jobs")
+response = requests.post("https://janusforge.zapdos.me/recover_jobs")
 
 print(response.json())

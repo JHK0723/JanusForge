@@ -1,6 +1,6 @@
 # API Reference (Demo)
 
-Base URL: `http://127.0.0.1:8010`
+Base URL: `https://janusforge.zapdos.me`
 
 ## Public / Open
 
@@ -26,3 +26,4 @@ Base URL: `http://127.0.0.1:8010`
 - Dataset URL is restricted to Google Drive URLs.
 - `get_job` enforces VRAM compatibility (`LOW`/`HIGH` tags).
 - `fail_job` retries up to 3 attempts, then marks `FAILED`.
+

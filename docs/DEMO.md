@@ -20,13 +20,13 @@ This is the exact flow for a live demo with:
 ```bash
 cd Backend
 set -a && source ../.env && set +a
-../.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8010
+../.venv/bin/uvicorn main:app --host https://janusforge.zapdos.me --port 8010
 ```
 
 Optional quick check:
 
 ```bash
-curl -s http://127.0.0.1:8010/health
+curl -s https://janusforge.zapdos.me/health
 ```
 
 ## Terminal 2: Start Worker #1
@@ -87,8 +87,8 @@ Expected response:
 ## Live Verification Commands
 
 ```bash
-curl -s http://127.0.0.1:8010/dashboard/jobs
-curl -s http://127.0.0.1:8010/dashboard/workers
+curl -s https://janusforge.zapdos.me/dashboard/jobs
+curl -s https://janusforge.zapdos.me/dashboard/workers
 ```
 
 ## Failure-Path Demo (Optional)
@@ -103,3 +103,4 @@ Submit with an invalid/private Drive URL to show:
 - `Ctrl+C` in worker terminals
 - `Ctrl+C` in backend terminal
 - Close Flet windows or `Ctrl+C` in frontend terminal
+

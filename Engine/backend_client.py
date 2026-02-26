@@ -8,7 +8,7 @@ load_dotenv()
 
 class BackendClient:
     def __init__(self):
-        self.backend_url = os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
+        self.backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
         supabase_url = os.getenv("SUPABASE_URL")
         supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
 
@@ -128,3 +128,4 @@ class BackendClient:
         )
         r.raise_for_status()
         return r.json()
+

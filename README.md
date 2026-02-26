@@ -47,7 +47,7 @@ JanusForge is a distributed ML job system with three main parts:
 
 ## Backend API
 
-Base URL example: `http://127.0.0.1:8000`
+Base URL example: `https://janusforge.zapdos.me`
 
 - `GET /health`: service health (`{"status":"ok"}`).
 - `POST /submit_job`: submit a job after Gemini safety check.
@@ -73,7 +73,7 @@ Create a root `.env` file with at least:
 - `GEMINI_API_KEY`
 - `DATABASE_URL` (referenced by backend env test)
 - `DATASET_URL` (optional fallback when no dataset URL passed to downloader)
-- `BACKEND_URL` (Engine + demo script, default `http://127.0.0.1:8000`)
+- `BACKEND_URL` (Engine + demo script, default `https://janusforge.zapdos.me`)
 - `WORKER_EMAIL`, `WORKER_PASSWORD` (Engine login)
 - `RESEARCHER_EMAIL`, `RESEARCHER_PASSWORD` (demo submit script login)
 - `DEMO_DATASET_URL` (optional default for demo submit script)
@@ -191,3 +191,4 @@ These rely on a running backend/Supabase setup and valid credentials in `.env`.
 - Backend enforces Google Drive URLs only for datasets.
 - Worker execution expects submitted code to print `METRIC=<float>`.
 - Failed jobs are auto-requeued up to 3 attempts; then marked `FAILED`.
+

@@ -1,7 +1,7 @@
 import requests
 import uuid
 
-BASE = "http://127.0.0.1:8000"
+BASE = "https://janusforge.zapdos.me"
 
 worker_id = str(uuid.uuid4())
 
@@ -35,3 +35,4 @@ def run():
 
 if __name__ == "__main__":
     run()
+

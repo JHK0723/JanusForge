@@ -35,7 +35,7 @@ Use `.env` in repo root. Required variables:
 - `SUPABASE_URI` (can match `DATABASE_URL`)
 - `SUPABASE_SERVICE_KEY` (for backend; currently can be same as anon for demo)
 - `GEMINI_API_KEY`
-- `BACKEND_URL` (default in this project: `http://127.0.0.1:8010`)
+- `BACKEND_URL` (default in this project: `https://janusforge.zapdos.me`)
 - `RESEARCHER_EMAIL`, `RESEARCHER_PASSWORD`
 - `WORKER_EMAIL`, `WORKER_PASSWORD`
 - `WORKER2_EMAIL`, `WORKER2_PASSWORD`
@@ -70,13 +70,13 @@ Create these users in Supabase Auth (Email/Password), and confirm email:
 ```bash
 cd Backend
 set -a && source ../.env && set +a
-../.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8010
+../.venv/bin/uvicorn main:app --host https://janusforge.zapdos.me --port 8010
 ```
 
 Health check:
 
 ```bash
-curl -s http://127.0.0.1:8010/health
+curl -s https://janusforge.zapdos.me/health
 ```
 
 ## 7. Start Worker #1 (Terminal 2)
@@ -123,13 +123,13 @@ set -a && source .env && set +a
 Jobs:
 
 ```bash
-curl -s http://127.0.0.1:8010/dashboard/jobs
+curl -s https://janusforge.zapdos.me/dashboard/jobs
 ```
 
 Workers:
 
 ```bash
-curl -s http://127.0.0.1:8010/dashboard/workers
+curl -s https://janusforge.zapdos.me/dashboard/workers
 ```
 
 Expected flow:
@@ -161,3 +161,4 @@ This opens:
 - Job stuck/fails dataset download: use a real public Google Drive URL.
 - Login fails: verify Auth users exist and emails are confirmed.
 - `SUPABASE_URI missing`: set `SUPABASE_URI=$DATABASE_URL` in `.env`.
+

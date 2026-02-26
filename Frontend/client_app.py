@@ -15,7 +15,7 @@ def main(page: ft.Page):
     service = WorkerService()
 
     worker_email = os.getenv("WORKER_EMAIL", "(not set)")
-    backend_url = os.getenv("BACKEND_URL", "http://127.0.0.1:8000")
+    backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me")
 
     worker_identity = ft.Text("Worker ID: -", size=14)
     connection_state = ft.Text("Connection: Disconnected", size=16, weight=ft.FontWeight.W_600)
@@ -115,3 +115,4 @@ def main(page: ft.Page):
 
 if __name__ == "__main__":
     ft.app(target=main)
+

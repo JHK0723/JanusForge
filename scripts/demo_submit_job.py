@@ -45,7 +45,7 @@ def login_researcher():
 
 def main():
     parser = argparse.ArgumentParser(description="Submit a demo job to JanusForge backend.")
-    parser.add_argument("--backend-url", default=os.getenv("BACKEND_URL", "http://127.0.0.1:8000"))
+    parser.add_argument("--backend-url", default=os.getenv("BACKEND_URL", "https://janusforge.zapdos.me"))
     parser.add_argument("--dataset-url", default=os.getenv("DEMO_DATASET_URL"))
     parser.add_argument("--dataset-size", type=int, default=1)
     parser.add_argument("--code-file", help="Path to Python file to submit as code_string.")
@@ -78,3 +78,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

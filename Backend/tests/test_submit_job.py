@@ -7,7 +7,7 @@ import json
 # Fix import path (important)
 sys.path.append(os.path.dirname(os.path.dirname(__file__)))
 
-BACKEND_URL = "http://127.0.0.1:8000"
+BACKEND_URL = "https://janusforge.zapdos.me"
 
 
 def run_test():
@@ -76,3 +76,4 @@ print(x + y)
 if __name__ == "__main__":
 
     run_test()
+
