@@ -11,15 +11,21 @@ def _resolve_dataset_file() -> Path:
     if not data_root.exists():
         raise FileNotFoundError(f"DATA_PATH does not exist: {data_root}")
 
-    preferred = data_root / "Xor_Dataset.csv"
-    if preferred.exists():
-        return preferred
+    preferred_names = [
+        "Xor_Dataset.csv",
+        "xor_dataset.csv",
+        "dataset",
+    ]
+    for name in preferred_names:
+        preferred = data_root / name
+        if preferred.exists() and preferred.is_file():
+            return preferred
 
     candidates = sorted(data_root.rglob("*.csv"))
     if not candidates:
         raise FileNotFoundError(
             f"No CSV dataset found under DATA_PATH={data_root}. "
-            "Expected xor_dataset.csv or at least one .csv file."
+            "Expected Xor_Dataset.csv, dataset, or at least one .csv file."
         )
     return candidates[0]
 
