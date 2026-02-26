@@ -3,7 +3,7 @@
 This runbook starts the full stack locally:
 - Backend API
 - 2 worker clients (headless engine)
-- Optional Flet frontends
+- Optional Flet frontend
 - Researcher job submission
 
 ## 1. Prerequisites
@@ -144,9 +144,9 @@ From repo root:
 .venv/bin/python -m Frontend.run_frontends
 ```
 
-This opens:
+This opens one window with tabs:
 - Researcher dashboard (jobs + roster, 3s refresh)
-- Worker client UI (participation toggle and worker state)
+- Worker client UI (connect/disconnect and worker state)
 
 ## 12. Stop Services
 

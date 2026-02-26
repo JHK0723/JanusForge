@@ -102,5 +102,5 @@ Submit with an invalid/private Drive URL to show:
 
 - `Ctrl+C` in worker terminals
 - `Ctrl+C` in backend terminal
-- Close Flet windows or `Ctrl+C` in frontend terminal
+- Close the Flet window or `Ctrl+C` in frontend terminal
 

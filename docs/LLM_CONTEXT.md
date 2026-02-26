@@ -15,7 +15,7 @@ JanusForge is a distributed job execution prototype:
 - Runtime schema: `schema.sql`
 - Backend behavior: `Backend/main.py`
 - Worker runtime behavior: `Engine/job_watcher.py`, `Engine/trial_runner.py`, `Engine/worker_service.py`
-- Frontend behavior: `Frontend/researcher_app.py`, `Frontend/client_app.py`
+- Frontend behavior: `Frontend/unified_app.py` (tabs for researcher + worker)
 
 ## Critical Contracts
 

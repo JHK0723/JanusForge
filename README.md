@@ -4,7 +4,7 @@ JanusForge is a distributed ML job system with three main parts:
 
 - `Backend/`: FastAPI service for auth-protected job submission, worker registration, status APIs, and recovery logic.
 - `Engine/`: worker runtime that polls jobs from Supabase, downloads datasets, runs Optuna trial processes, and sends heartbeats.
-- `Frontend/`: minimal Flet apps for researcher dashboard and worker client controls.
+- `Frontend/`: Flet control center UI with researcher and worker tabs.
 
 ## Docs
 
@@ -29,8 +29,7 @@ JanusForge is a distributed ML job system with three main parts:
 - `Engine/execution_pool.py`: multiprocessing pool for trials.
 - `Engine/trial_runner.py`: Optuna-backed trial execution loop.
 - `Engine/dataset_handler.py`: dataset download/extract into workspace.
-- `Frontend/researcher_app.py`: open researcher dashboard (jobs + worker roster).
-- `Frontend/client_app.py`: worker-side UI with participate toggle and live state.
+- `Frontend/unified_app.py`: single control center with `Researcher` and `Worker` tabs.
 - `schema.sql`: tracked database schema definition.
 
 ## High-Level Flow
@@ -121,10 +120,9 @@ From repository root:
 python -m Frontend.run_frontends
 ```
 
-This launches:
-
-- Researcher dashboard window (auto-refresh every 3s, open access).
-- Worker client window (reads worker identity from env, lets user toggle participation ON/OFF with graceful stop).
+This launches one control-center window with:
+- Researcher tab (job submission + roster/jobs auto-refresh every 3s).
+- Worker tab (connect/disconnect control and live runtime state).
 
 ## Demo Job Submission Script
 

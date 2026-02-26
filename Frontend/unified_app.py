@@ -1,0 +1,734 @@
+import asyncio
+import os
+import threading
+from pathlib import Path
+
+import flet as ft
+import requests
+from dotenv import load_dotenv
+from supabase import create_client
+
+from Engine.worker_service import WorkerService
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(REPO_ROOT / ".env")
+
+BACKEND_URL = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
+
+
+def fetch_jobs(backend_url: str):
+    r = requests.get(f"{backend_url}/dashboard/jobs", timeout=10)
+    r.raise_for_status()
+    return r.json().get("jobs", [])
+
+
+def fetch_workers(backend_url: str):
+    r = requests.get(f"{backend_url}/dashboard/workers", timeout=10)
+    r.raise_for_status()
+    return r.json().get("workers", [])
+
+
+def login_researcher(email: str, password: str) -> str:
+    supabase_url = os.getenv("SUPABASE_URL")
+    supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
+
+    if not supabase_url or not supabase_anon_key:
+        raise ValueError("SUPABASE_URL and SUPABASE_ANON_KEY are required")
+
+    client = create_client(supabase_url, supabase_anon_key)
+    auth = client.auth.sign_in_with_password({"email": email, "password": password})
+
+    if not auth or not auth.session:
+        raise RuntimeError("Researcher login failed")
+
+    return auth.session.access_token
+
+
+def submit_job(
+    backend_url: str, token: str, code_string: str, dataset_url: str, dataset_size: int
+) -> dict:
+    resp = requests.post(
+        f"{backend_url.rstrip('/')}/submit_job",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "code_string": code_string,
+            "dataset_url": dataset_url,
+            "dataset_size": dataset_size,
+        },
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+def _metric_card(title: str, value: str, accent: str = "#2563EB") -> ft.Container:
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                ft.Container(height=3, bgcolor=accent, border_radius=4),
+                ft.Text(title, size=12, color="#475569", weight=ft.FontWeight.W_500),
+                ft.Text(value, size=22, color="#0F172A", weight=ft.FontWeight.BOLD),
+            ],
+            spacing=2,
+        ),
+        bgcolor="#FFFFFF",
+        border=ft.border.all(1, "#E2E8F0"),
+        border_radius=14,
+        padding=14,
+        shadow=ft.BoxShadow(blur_radius=16, color="#1E293B14", spread_radius=0),
+        ink=True,
+    )
+
+
+def _section(title: str, subtitle: str, controls: list[ft.Control]) -> ft.Container:
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                ft.Container(
+                    content=ft.Row(
+                        controls=[
+                            ft.Text(
+                                title, size=18, weight=ft.FontWeight.W_600, color="#0F172A"
+                            ),
+                            ft.Text(subtitle, size=12, color="#64748B"),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    padding=ft.padding.symmetric(horizontal=6, vertical=2),
+                    bgcolor="#F8FAFC",
+                    border_radius=8,
+                ),
+                ft.Container(height=6),
+                *controls,
+            ],
+            spacing=10,
+            tight=True,
+        ),
+        bgcolor="#FFFFFF",
+        border=ft.border.all(1, "#E2E8F0"),
+        border_radius=16,
+        padding=16,
+    )
+
+
+def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
+    service = WorkerService()
+    action = {"value": "idle"}
+
+    worker_email = os.getenv("WORKER_EMAIL", "(not set)")
+    backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me")
+
+    worker_identity = ft.Text("Worker ID: -", size=14, color="#1E293B")
+    connection_state = ft.Text(
+        "Connection: Disconnected", size=16, weight=ft.FontWeight.W_600, color="#0F172A"
+    )
+    current_job = ft.Text("Current job: -", size=14, color="#1E293B")
+    phase = ft.Text("Phase: INIT", size=14, color="#1E293B")
+    heartbeat = ft.Text("Last heartbeat: -", size=13, color="#475569")
+    last_metric = ft.Text("Last metric: -", size=13, color="#475569")
+    status_message = ft.Text("Status: Idle", size=13, color="#475569")
+    hardware_text = ft.Text("", size=13, color="#334155")
+    connect_spinner = ft.ProgressRing(width=18, height=18, visible=False, stroke_width=2)
+
+    connect_button = ft.ElevatedButton(
+        text="Connect",
+        icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            padding=ft.padding.symmetric(horizontal=20, vertical=14),
+            text_style=ft.TextStyle(size=14, weight=ft.FontWeight.W_600),
+        ),
+    )
+
+    def refresh_button_label(state: dict | None = None):
+        st = state or service.get_state()
+        running = bool(st.get("running"))
+
+        if action["value"] == "connecting" and not running:
+            connect_button.text = "Connecting..."
+            connect_button.icon = ft.Icons.HOURGLASS_TOP
+            connect_button.disabled = True
+            connect_spinner.visible = True
+            return
+        if action["value"] == "disconnecting" and running:
+            connect_button.text = "Disconnecting..."
+            connect_button.icon = ft.Icons.HOURGLASS_BOTTOM
+            connect_button.disabled = True
+            connect_spinner.visible = True
+            return
+
+        connect_spinner.visible = False
+        connect_button.disabled = False
+        if running:
+            connect_button.text = "Disconnect"
+            connect_button.icon = ft.Icons.POWER_SETTINGS_NEW
+            connect_button.style = ft.ButtonStyle(
+                bgcolor="#DC2626",
+                color="#FFFFFF",
+                shape=ft.RoundedRectangleBorder(radius=10),
+                padding=ft.padding.symmetric(horizontal=20, vertical=14),
+                text_style=ft.TextStyle(size=14, weight=ft.FontWeight.W_600),
+            )
+        else:
+            connect_button.text = "Connect"
+            connect_button.icon = ft.Icons.PLAY_CIRCLE_OUTLINE
+            connect_button.style = ft.ButtonStyle(
+                bgcolor="#2563EB",
+                color="#FFFFFF",
+                shape=ft.RoundedRectangleBorder(radius=10),
+                padding=ft.padding.symmetric(horizontal=20, vertical=14),
+                text_style=ft.TextStyle(size=14, weight=ft.FontWeight.W_600),
+            )
+
+    def run_start():
+        try:
+            service.start()
+        except Exception as exc:
+            status_message.value = f"Status: start failed ({exc})"
+            action["value"] = "idle"
+            refresh_button_label()
+            page.update()
+
+    def run_stop():
+        try:
+            service.stop()
+        finally:
+            action["value"] = "idle"
+            refresh_button_label()
+            page.update()
+
+    def on_connect_click(_):
+        st = service.get_state()
+        running = bool(st.get("running"))
+
+        if action["value"] in {"connecting", "disconnecting"}:
+            return
+
+        if running:
+            action["value"] = "disconnecting"
+            status_message.value = "Status: stopping gracefully..."
+            refresh_button_label(st)
+            page.update()
+            threading.Thread(target=run_stop, daemon=True).start()
+            return
+
+        action["value"] = "connecting"
+        status_message.value = "Status: connecting..."
+        refresh_button_label(st)
+        page.update()
+        threading.Thread(target=run_start, daemon=True).start()
+
+    connect_button.on_click = on_connect_click
+    refresh_button_label()
+    quick_refresh = ft.OutlinedButton(
+        text="Refresh State",
+        icon=ft.Icons.REFRESH,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            color="#0F172A",
+            side=ft.BorderSide(1, "#CBD5E1"),
+        ),
+    )
+
+    def start_participation():
+        st = service.get_state()
+        if st.get("running"):
+            return
+        action["value"] = "connecting"
+        status_message.value = "Status: connecting..."
+        refresh_button_label(st)
+        page.update()
+        threading.Thread(target=run_start, daemon=True).start()
+
+    worker_metrics = ft.Row(
+        controls=[
+            _metric_card("Connection", "Disconnected"),
+            _metric_card("Phase", "INIT", accent="#0EA5E9"),
+            _metric_card("Current Job", "-", accent="#14B8A6"),
+        ],
+        wrap=True,
+        spacing=12,
+    )
+
+    def render_state():
+        st = service.get_state()
+        worker_id = st.get("worker_id")
+        running = bool(st.get("running"))
+
+        worker_identity.value = f"Worker ID: {worker_id[:8] if worker_id else '-'}"
+        connection_state.value = f"Connection: {'Connected' if running else 'Disconnected'}"
+        current_job.value = f"Current job: {st.get('current_job_id') or '-'}"
+        phase.value = f"Phase: {st.get('phase') or '-'}"
+        hb = st.get("last_heartbeat")
+        heartbeat.value = f"Last heartbeat: {hb if hb else '-'}"
+        metric = st.get("last_metric")
+        last_metric.value = f"Last metric: {metric if metric is not None else '-'}"
+        status_message.value = f"Status: {st.get('message') or '-'}"
+
+        hw = st.get("hardware", {})
+        hardware_text.value = (
+            f"Hardware | CPU: {hw.get('cpu_count')} | RAM: {hw.get('ram_gb')} GB | "
+            f"GPU: {hw.get('gpu_available')} | VRAM: {hw.get('vram_gb')} GB"
+        )
+
+        worker_metrics.controls = [
+            _metric_card("Connection", "Connected" if running else "Disconnected"),
+            _metric_card("Phase", str(st.get("phase") or "-"), accent="#0EA5E9"),
+            _metric_card("Current Job", str(st.get("current_job_id") or "-"), accent="#14B8A6"),
+        ]
+
+        if action["value"] == "connecting" and running:
+            action["value"] = "idle"
+        if action["value"] == "disconnecting" and not running:
+            action["value"] = "idle"
+
+        refresh_button_label(st)
+        page.update()
+
+    quick_refresh.on_click = lambda _: render_state()
+
+    async def auto_refresh():
+        while True:
+            render_state()
+            await asyncio.sleep(3)
+
+    def on_close(_):
+        try:
+            service.stop(timeout=10)
+        except Exception:
+            pass
+
+    page.on_close = on_close
+
+    if auto_start:
+        start_participation()
+
+    page.run_task(auto_refresh)
+
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                _section(
+                    "Worker Console",
+                    "Connect this machine to the JanusForge worker network and monitor runtime state.",
+                    [
+                        ft.Row(
+                            controls=[connect_button, connect_spinner, quick_refresh],
+                            spacing=10,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Text(f"Worker email (env): {worker_email}", size=13, color="#475569"),
+                        ft.Text(f"Backend URL: {backend_url}", size=13, color="#475569"),
+                        connection_state,
+                        worker_identity,
+                        current_job,
+                        phase,
+                        heartbeat,
+                        last_metric,
+                        status_message,
+                        ft.Divider(color="#E2E8F0"),
+                        hardware_text,
+                    ],
+                ),
+                worker_metrics,
+            ],
+            spacing=14,
+        ),
+        padding=ft.padding.only(top=4, bottom=8),
+    )
+
+
+def _build_researcher_tab(page: ft.Page) -> ft.Control:
+    status_text = ft.Text("Loading...", size=13, color="#475569")
+    submission_status = ft.Text("", size=13, color="#334155")
+
+    backend_field = ft.TextField(
+        label="Backend URL",
+        value=BACKEND_URL,
+        width=520,
+        border_radius=10,
+        focused_border_color="#2563EB",
+    )
+    researcher_email_field = ft.TextField(
+        label="Researcher Email",
+        value=os.getenv("RESEARCHER_EMAIL", ""),
+        width=320,
+        border_radius=10,
+        focused_border_color="#2563EB",
+    )
+    researcher_password_field = ft.TextField(
+        label="Researcher Password",
+        value=os.getenv("RESEARCHER_PASSWORD", ""),
+        password=True,
+        can_reveal_password=True,
+        width=320,
+        border_radius=10,
+        focused_border_color="#2563EB",
+    )
+    dataset_url_field = ft.TextField(
+        label="Dataset URL (Google Drive)",
+        value=os.getenv("DEMO_DATASET_URL", ""),
+        width=900,
+        border_radius=10,
+        focused_border_color="#2563EB",
+    )
+    dataset_size_field = ft.TextField(
+        label="Dataset Size",
+        value="1",
+        width=180,
+        border_radius=10,
+        focused_border_color="#2563EB",
+    )
+    selected_code_file = ft.Text("Code file: none selected", size=13, color="#475569")
+    selected_code_string = {"value": ""}
+
+    jobs_table = ft.DataTable(
+        columns=[
+            ft.DataColumn(label=ft.Text("Job ID")),
+            ft.DataColumn(label=ft.Text("Status")),
+            ft.DataColumn(label=ft.Text("Assigned To")),
+            ft.DataColumn(label=ft.Text("Retries")),
+            ft.DataColumn(label=ft.Text("Last Error")),
+            ft.DataColumn(label=ft.Text("Dataset Size")),
+            ft.DataColumn(label=ft.Text("VRAM")),
+            ft.DataColumn(label=ft.Text("Created At")),
+            ft.DataColumn(label=ft.Text("Last Heartbeat")),
+        ],
+        rows=[],
+        heading_row_color="#F1F5F9",
+        data_row_min_height=40,
+        data_row_max_height=46,
+    )
+    workers_table = ft.DataTable(
+        columns=[
+            ft.DataColumn(label=ft.Text("Worker ID")),
+            ft.DataColumn(label=ft.Text("State")),
+            ft.DataColumn(label=ft.Text("Online")),
+            ft.DataColumn(label=ft.Text("Participating")),
+            ft.DataColumn(label=ft.Text("Current Job")),
+            ft.DataColumn(label=ft.Text("Credits")),
+            ft.DataColumn(label=ft.Text("Jobs Run")),
+            ft.DataColumn(label=ft.Text("CPU")),
+            ft.DataColumn(label=ft.Text("RAM GB")),
+            ft.DataColumn(label=ft.Text("GPU")),
+            ft.DataColumn(label=ft.Text("VRAM GB")),
+            ft.DataColumn(label=ft.Text("Last Seen")),
+        ],
+        rows=[],
+        heading_row_color="#F1F5F9",
+        data_row_min_height=40,
+        data_row_max_height=46,
+    )
+
+    summary = ft.Text("", size=14, weight=ft.FontWeight.W_600, color="#0F172A")
+    refresh_ring = ft.ProgressRing(width=18, height=18, stroke_width=2, visible=False)
+    stat_cards = ft.Row(
+        controls=[
+            _metric_card("Total Jobs", "0"),
+            _metric_card("Running", "0", accent="#0EA5E9"),
+            _metric_card("Online Workers", "0", accent="#16A34A"),
+        ],
+        wrap=True,
+        spacing=12,
+    )
+
+    def on_pick_file(e):
+        if not e.files:
+            return
+
+        file_path = e.files[0].path
+        if not file_path:
+            selected_code_file.value = "File picker did not return a local path"
+            page.update()
+            return
+
+        try:
+            code = Path(file_path).read_text(encoding="utf-8")
+        except Exception as exc:
+            selected_code_file.value = f"Failed to read file: {exc}"
+            page.update()
+            return
+
+        selected_code_string["value"] = code
+        selected_code_file.value = f"Code file: {Path(file_path).name} ({len(code)} chars)"
+        page.update()
+
+    picker = ft.FilePicker(on_result=on_pick_file)
+    page.overlay.append(picker)
+
+    def do_submit(_):
+        backend_url = backend_field.value.strip().rstrip("/")
+        email = researcher_email_field.value.strip()
+        password = researcher_password_field.value
+        dataset_url = dataset_url_field.value.strip()
+
+        if not selected_code_string["value"]:
+            submission_status.value = "Select a Python code file first"
+            page.update()
+            return
+
+        if not backend_url or not email or not password or not dataset_url:
+            submission_status.value = "Backend URL, credentials, and dataset URL are required"
+            page.update()
+            return
+
+        try:
+            dataset_size = int(dataset_size_field.value.strip())
+        except Exception:
+            submission_status.value = "Dataset size must be an integer"
+            page.update()
+            return
+
+        submission_status.value = "Submitting job..."
+        page.update()
+
+        try:
+            token = login_researcher(email, password)
+            result = submit_job(
+                backend_url=backend_url,
+                token=token,
+                code_string=selected_code_string["value"],
+                dataset_url=dataset_url,
+                dataset_size=dataset_size,
+            )
+            submission_status.value = (
+                f"Submitted: job_id={result.get('job_id')} vram={result.get('vram_tag')}"
+            )
+        except Exception as exc:
+            submission_status.value = f"Submit failed: {exc}"
+
+        page.update()
+
+    def render_tables():
+        backend_url = backend_field.value.strip().rstrip("/")
+        if not backend_url:
+            status_text.value = "Backend URL missing"
+            page.update()
+            return
+
+        refresh_ring.visible = True
+        page.update()
+
+        try:
+            jobs = fetch_jobs(backend_url)
+            workers = fetch_workers(backend_url)
+        except Exception as exc:
+            status_text.value = f"Backend error: {exc}"
+            refresh_ring.visible = False
+            page.update()
+            return
+
+        jobs_table.rows = [
+            ft.DataRow(
+                cells=[
+                    ft.DataCell(ft.Text(str(j.get("id", ""))[:8])),
+                    ft.DataCell(ft.Text(str(j.get("status", "")))),
+                    ft.DataCell(
+                        ft.Text(str(j.get("assigned_to", ""))[:8] if j.get("assigned_to") else "-")
+                    ),
+                    ft.DataCell(ft.Text(str(j.get("retry_count", 0)))),
+                    ft.DataCell(ft.Text(str(j.get("last_error", "-"))[:50])),
+                    ft.DataCell(ft.Text(str(j.get("dataset_size", "")))),
+                    ft.DataCell(ft.Text(str(j.get("vram_tag", "")))),
+                    ft.DataCell(ft.Text(str(j.get("created_at", ""))[:19])),
+                    ft.DataCell(ft.Text(str(j.get("last_heartbeat", "-"))[:19])),
+                ]
+            )
+            for j in jobs
+        ]
+
+        workers_table.rows = [
+            ft.DataRow(
+                cells=[
+                    ft.DataCell(ft.Text(str(w.get("worker_id", ""))[:8])),
+                    ft.DataCell(ft.Text(str(w.get("state", "")))),
+                    ft.DataCell(ft.Text(str(w.get("online", "")))),
+                    ft.DataCell(ft.Text(str(w.get("participating", "")))),
+                    ft.DataCell(
+                        ft.Text(str(w.get("current_job_id", "-"))[:8] if w.get("current_job_id") else "-")
+                    ),
+                    ft.DataCell(ft.Text(str(w.get("credits", 0)))),
+                    ft.DataCell(ft.Text(str(w.get("total_jobs_run", 0)))),
+                    ft.DataCell(ft.Text(str(w.get("cpu_cores", "-")))),
+                    ft.DataCell(ft.Text(str(w.get("ram_gb", "-")))),
+                    ft.DataCell(ft.Text(str(w.get("gpu_available", "-")))),
+                    ft.DataCell(ft.Text(str(w.get("vram_gb", "-")))),
+                    ft.DataCell(ft.Text(str(w.get("last_seen", "-"))[:19])),
+                ]
+            )
+            for w in workers
+        ]
+
+        running = len([j for j in jobs if j.get("status") == "IN_PROGRESS"])
+        pending = len([j for j in jobs if j.get("status") == "PENDING"])
+        failed = len([j for j in jobs if j.get("status") == "FAILED"])
+        online = len([w for w in workers if w.get("online")])
+
+        stat_cards.controls = [
+            _metric_card("Total Jobs", str(len(jobs))),
+            _metric_card("Running", str(running), accent="#0EA5E9"),
+            _metric_card("Online Workers", str(online), accent="#16A34A"),
+        ]
+        summary.value = (
+            f"Jobs: total={len(jobs)} running={running} pending={pending} failed={failed} | "
+            f"Workers: total={len(workers)} online={online}"
+        )
+        status_text.value = "Auto-refresh: 3s"
+        refresh_ring.visible = False
+        page.update()
+
+    refresh_now_button = ft.OutlinedButton(
+        "Refresh Dashboard",
+        icon=ft.Icons.REFRESH,
+        on_click=lambda _: render_tables(),
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=10),
+            color="#0F172A",
+            side=ft.BorderSide(1, "#CBD5E1"),
+        ),
+    )
+
+    async def auto_refresh():
+        while True:
+            render_tables()
+            await asyncio.sleep(3)
+
+    page.run_task(auto_refresh)
+
+    return ft.Container(
+        content=ft.Column(
+            controls=[
+                _section(
+                    "Researcher Dashboard",
+                    "Submit jobs from local Python files and monitor worker/job state.",
+                    [
+                        backend_field,
+                        ft.Row(controls=[researcher_email_field, researcher_password_field], wrap=True),
+                        dataset_url_field,
+                        ft.Row(
+                            controls=[
+                                dataset_size_field,
+                                ft.ElevatedButton(
+                                    "Choose Python File",
+                                    icon=ft.Icons.UPLOAD_FILE,
+                                    on_click=lambda _: picker.pick_files(
+                                        dialog_title="Select Python training file",
+                                        allowed_extensions=["py"],
+                                        allow_multiple=False,
+                                    ),
+                                    style=ft.ButtonStyle(
+                                        bgcolor="#0EA5E9",
+                                        color="#FFFFFF",
+                                        shape=ft.RoundedRectangleBorder(radius=10),
+                                    ),
+                                ),
+                                ft.ElevatedButton(
+                                    "Submit Job",
+                                    icon=ft.Icons.SEND,
+                                    on_click=do_submit,
+                                    style=ft.ButtonStyle(
+                                        bgcolor="#2563EB",
+                                        color="#FFFFFF",
+                                        shape=ft.RoundedRectangleBorder(radius=10),
+                                    ),
+                                ),
+                            ],
+                            wrap=True,
+                        ),
+                        selected_code_file,
+                        submission_status,
+                    ],
+                ),
+                stat_cards,
+                ft.Row(
+                    controls=[summary, ft.Row(controls=[refresh_now_button, refresh_ring], spacing=8)],
+                    wrap=True,
+                    alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                ),
+                status_text,
+                _section(
+                    "Worker Roster",
+                    "Connected workers and runtime capabilities.",
+                    [ft.Container(content=ft.Row([workers_table], scroll=ft.ScrollMode.AUTO), padding=4)],
+                ),
+                _section(
+                    "Jobs",
+                    "Live job execution states and assignment.",
+                    [ft.Container(content=ft.Row([jobs_table], scroll=ft.ScrollMode.AUTO), padding=4)],
+                ),
+            ],
+            spacing=14,
+            scroll=ft.ScrollMode.AUTO,
+        ),
+        padding=ft.padding.only(top=4, bottom=8),
+    )
+
+
+def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool = False):
+    page.title = "JanusForge Control Center"
+    page.window_width = 1440
+    page.window_height = 920
+    page.scroll = ft.ScrollMode.AUTO
+    page.padding = 20
+    page.bgcolor = "#F8FAFC"
+    page.theme_mode = ft.ThemeMode.LIGHT
+    page.theme = ft.Theme(
+        color_scheme_seed="#2563EB",
+        font_family="Segoe UI",
+        visual_density=ft.VisualDensity.COMFORTABLE,
+    )
+
+    researcher_tab = _build_researcher_tab(page)
+    worker_tab = _build_worker_tab(page, auto_start=auto_start_worker)
+
+    selected_index = 1 if default_tab.lower() == "worker" else 0
+
+    tabs = ft.Tabs(
+        selected_index=selected_index,
+        animation_duration=280,
+        divider_color="#CBD5E1",
+        indicator_color="#2563EB",
+        label_color="#0F172A",
+        unselected_label_color="#64748B",
+        tabs=[
+            ft.Tab(
+                text="Researcher",
+                icon=ft.Icons.SCIENCE_OUTLINED,
+                content=researcher_tab,
+            ),
+            ft.Tab(
+                text="Worker",
+                icon=ft.Icons.COMPUTER_OUTLINED,
+                content=worker_tab,
+            ),
+        ],
+        expand=1,
+    )
+
+    page.add(
+        ft.Column(
+            controls=[
+                ft.Container(
+                    content=ft.Column(
+                        controls=[
+                            ft.Text("JanusForge", size=30, weight=ft.FontWeight.BOLD, color="#0F172A"),
+                            ft.Text(
+                                "Single control panel for researcher operations and worker participation.",
+                                size=14,
+                                color="#475569",
+                            ),
+                        ],
+                        spacing=2,
+                    ),
+                    padding=ft.padding.only(bottom=8),
+                ),
+                tabs,
+            ],
+            spacing=12,
+            expand=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    ft.app(target=main)

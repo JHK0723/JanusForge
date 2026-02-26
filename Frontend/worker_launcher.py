@@ -5,7 +5,7 @@ import flet as ft
 from supabase import create_client
 from dotenv import load_dotenv
 
-from Frontend import client_app
+from Frontend import unified_app
 from Frontend.session_store import (
     clear_worker_session,
     load_worker_session,
@@ -89,7 +89,7 @@ def main(page: ft.Page):
             return
 
         page.clean()
-        client_app.main(page, auto_start=True)
+        unified_app.main(page, default_tab="worker", auto_start_worker=True)
 
     page.add(
         ft.Column(

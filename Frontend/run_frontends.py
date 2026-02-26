@@ -4,10 +4,7 @@ import time
 
 
 def main():
-    procs = [
-        subprocess.Popen([sys.executable, "-m", "Frontend.researcher_app"]),
-        subprocess.Popen([sys.executable, "-m", "Frontend.client_app"]),
-    ]
+    procs = [subprocess.Popen([sys.executable, "-m", "Frontend.unified_app"])]
 
     try:
         while True:
