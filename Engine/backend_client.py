@@ -2,6 +2,8 @@ import os
 import requests
 from supabase import create_client
 from dotenv import load_dotenv
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
 
 load_dotenv()
 
@@ -11,6 +13,25 @@ class BackendClient:
         self.backend_url = os.getenv(
             "BACKEND_URL", "https://janusforge.zapdos.me"
         ).rstrip("/")
+        self.connect_timeout = float(os.getenv("BACKEND_CONNECT_TIMEOUT", "10"))
+        self.read_timeout = float(os.getenv("BACKEND_READ_TIMEOUT", "45"))
+        self.timeout = (self.connect_timeout, self.read_timeout)
+
+        retry_total = int(os.getenv("BACKEND_HTTP_RETRIES", "3"))
+        retry = Retry(
+            total=retry_total,
+            connect=retry_total,
+            read=retry_total,
+            backoff_factor=0.8,
+            status_forcelist=[429, 500, 502, 503, 504],
+            allowed_methods=None,
+            raise_on_status=False,
+        )
+        adapter = HTTPAdapter(max_retries=retry)
+        self.session = requests.Session()
+        self.session.mount("https://", adapter)
+        self.session.mount("http://", adapter)
+
         supabase_url = os.getenv("SUPABASE_URL")
         supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
 
@@ -47,6 +68,22 @@ class BackendClient:
             raise RuntimeError("Worker not authenticated")
         return {"Authorization": f"Bearer {self.token}"}
 
+    def _request(self, method, path, *, params=None, json=None, data=None, files=None):
+        response = self.session.request(
+            method=method.upper(),
+            url=f"{self.backend_url}{path}",
+            headers=self._headers(),
+            params=params,
+            json=json,
+            data=data,
+            files=files,
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        if response.content:
+            return response.json()
+        return {}
+
     def register_worker(self, hw):
         payload = {
             "worker_id": self.worker_id,
@@ -55,58 +92,40 @@ class BackendClient:
             "gpu_available": bool(hw["gpu_available"]),
             "vram_gb": int(hw.get("vram_gb", 0)),
         }
-        r = requests.post(
-            f"{self.backend_url}/register_worker",
-            headers=self._headers(),
-            json=payload,
-            timeout=15,
-        )
-        r.raise_for_status()
-        return r.json()
+        return self._request("post", "/register_worker", json=payload)
 
     def get_job(self, vram_gb):
-        r = requests.get(
-            f"{self.backend_url}/get_job",
-            headers=self._headers(),
+        payload = self._request(
+            "get",
+            "/get_job",
             params={"worker_id": self.worker_id, "vram_gb": int(vram_gb)},
-            timeout=20,
         )
-        r.raise_for_status()
-        return r.json().get("job")
+        return payload.get("job")
 
     def heartbeat(self, job_id):
-        r = requests.post(
-            f"{self.backend_url}/heartbeat",
-            headers=self._headers(),
+        return self._request(
+            "post",
+            "/heartbeat",
             json={"worker_id": self.worker_id, "job_id": job_id},
-            timeout=15,
         )
-        r.raise_for_status()
-        return r.json()
 
     def complete_job(self, job_id):
-        r = requests.post(
-            f"{self.backend_url}/complete_job",
-            headers=self._headers(),
+        return self._request(
+            "post",
+            "/complete_job",
             json={"worker_id": self.worker_id, "job_id": job_id},
-            timeout=20,
         )
-        r.raise_for_status()
-        return r.json()
 
     def fail_job(self, job_id, error_message):
-        r = requests.post(
-            f"{self.backend_url}/fail_job",
-            headers=self._headers(),
+        return self._request(
+            "post",
+            "/fail_job",
             json={
                 "worker_id": self.worker_id,
                 "job_id": job_id,
                 "error_message": error_message,
             },
-            timeout=20,
         )
-        r.raise_for_status()
-        return r.json()
 
     def upload_job_result(self, job_id, metric=None, summary=None, artifact_paths=None):
         files = []
@@ -132,15 +151,12 @@ class BackendClient:
             data["summary"] = summary
 
         try:
-            r = requests.post(
-                f"{self.backend_url}/job_result",
-                headers=self._headers(),
+            return self._request(
+                "post",
+                "/job_result",
                 data=data,
                 files=files,
-                timeout=60,
             )
-            r.raise_for_status()
-            return r.json()
         finally:
             for handle in handles:
                 try:
@@ -162,14 +178,11 @@ class BackendClient:
             payload["gpu_available"] = bool(hw.get("gpu_available", False))
             payload["vram_gb"] = int(hw.get("vram_gb", 0))
 
-        r = requests.post(
-            f"{self.backend_url}/worker_presence",
-            headers=self._headers(),
+        return self._request(
+            "post",
+            "/worker_presence",
             json=payload,
-            timeout=15,
         )
-        r.raise_for_status()
-        return r.json()
 
 
 def _guess_content_type(filename: str) -> str:

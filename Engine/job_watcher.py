@@ -4,6 +4,7 @@ import time
 import sys
 import json
 import logging
+import requests
 
 # Add project root (JanusForge) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
@@ -36,10 +37,28 @@ class JobWatcher:
         now = time.time()
         if now - self.last_presence_push < 10:
             return
-        self.client.worker_presence(
-            participating=True, current_job_id=None, online=True, hw=self.hw
-        )
+        try:
+            self.client.worker_presence(
+                participating=True, current_job_id=None, online=True, hw=self.hw
+            )
+        except Exception as exc:
+            self.logger.warning("Idle presence update failed: %s", exc)
         self.last_presence_push = now
+
+    def _safe_fail_job(self, job_id, error_message):
+        try:
+            return self.client.fail_job(job_id, error_message)
+        except requests.HTTPError as exc:
+            response = getattr(exc, "response", None)
+            status_code = getattr(response, "status_code", None)
+            if status_code == 400:
+                self.logger.warning(
+                    "fail_job rejected for %s (likely already finalized): %s",
+                    job_id,
+                    exc,
+                )
+                return {"status": "UNKNOWN", "retry_count": "?", "max_retries": "?"}
+            raise
 
     def _run_one_job(self, job):
         job_id = job["id"]
@@ -90,15 +109,33 @@ class JobWatcher:
                     )
                 except Exception as exc:
                     print(f"[WATCHER {self.worker_name}] Result upload failed: {exc}")
-                self.client.complete_job(job_id)
-                self._emit(
-                    phase="COMPLETED", last_metric=metric, message=f"Completed {job_id}"
-                )
-                print(
-                    f"[WATCHER {self.worker_name}] Job {job_id} complete, METRIC={metric}"
-                )
+                try:
+                    self.client.complete_job(job_id)
+                    self._emit(
+                        phase="COMPLETED",
+                        last_metric=metric,
+                        message=f"Completed {job_id}",
+                    )
+                    print(
+                        f"[WATCHER {self.worker_name}] Job {job_id} complete, METRIC={metric}"
+                    )
+                except Exception as exc:
+                    self.logger.warning(
+                        "complete_job call failed for %s after successful trial: %s",
+                        job_id,
+                        exc,
+                    )
+                    self._emit(
+                        phase="COMPLETION_PENDING",
+                        last_metric=metric,
+                        message=f"Finished local run for {job_id}; backend completion update failed",
+                    )
+                    print(
+                        f"[WATCHER {self.worker_name}] Job {job_id} finished locally, "
+                        f"but completion API failed: {exc}"
+                    )
             else:
-                fail = self.client.fail_job(job_id, error)
+                fail = self._safe_fail_job(job_id, error)
                 self._emit(
                     phase="FAILED",
                     message=f"Failed {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}",
@@ -110,24 +147,39 @@ class JobWatcher:
 
         except Exception as e:
             self.logger.exception("Watcher error for job %s", job_id)
-            fail = self.client.fail_job(job_id, str(e))
-            self._emit(
-                phase="ERROR",
-                message=f"Error {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}",
-            )
-            print(
-                f"[WATCHER {self.worker_name}] Job {job_id} error -> "
-                f"{fail['status']} (retry={fail['retry_count']}/{fail['max_retries']})"
-            )
+            try:
+                fail = self._safe_fail_job(job_id, str(e))
+                self._emit(
+                    phase="ERROR",
+                    message=f"Error {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}",
+                )
+                print(
+                    f"[WATCHER {self.worker_name}] Job {job_id} error -> "
+                    f"{fail['status']} (retry={fail['retry_count']}/{fail['max_retries']})"
+                )
+            except Exception as fail_exc:
+                self.logger.exception(
+                    "Unable to report failure for job %s: %s", job_id, fail_exc
+                )
+                self._emit(
+                    phase="ERROR",
+                    message=f"Error {job_id}: local failure and backend fail_job call failed",
+                )
+                print(
+                    f"[WATCHER {self.worker_name}] Job {job_id} error reporting failed: {fail_exc}"
+                )
         finally:
             if stop_event:
                 stop_event.set()
             if hb_thread:
                 hb_thread.join(timeout=2)
             self._cleanup_workspace(workspace)
-            self.client.worker_presence(
-                participating=True, current_job_id=None, online=True, hw=self.hw
-            )
+            try:
+                self.client.worker_presence(
+                    participating=True, current_job_id=None, online=True, hw=self.hw
+                )
+            except Exception as exc:
+                self.logger.warning("Final presence update failed: %s", exc)
             self._emit(current_job_id=None, phase="IDLE", message="Idle")
 
     def watch(self):
