@@ -54,8 +54,10 @@ def _run_training_subprocess(
     env["JANUS_TRIAL_PARAMS"] = json.dumps(trial_params or {})
     env["JANUS_TRIAL_NUMBER"] = str(trial_number)
 
+    # Use the same interpreter running the watcher to avoid env/venv mismatch.
+    python_executable = os.getenv("JANUS_PYTHON_EXECUTABLE") or sys.executable
     process = subprocess.Popen(
-        ["python", "train.py"],
+        [python_executable, "train.py"],
         cwd=workspace_path,
         env=env,
         stdout=subprocess.PIPE,
