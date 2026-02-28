@@ -958,6 +958,7 @@ async def job_result(
     artifacts = job.get("result_artifacts") or []
 
     uploaded = []
+    upload_errors = []
     ensure_results_bucket()
     for file in files or []:
         filename = (file.filename or "").strip()
@@ -980,7 +981,8 @@ async def job_result(
                 storage_path, content, file_options
             )
         except Exception as exc:
-            raise HTTPException(status_code=500, detail=f"Storage upload failed: {exc}")
+            upload_errors.append(f"{safe_name}: {exc}")
+            continue
 
         public_url = supabase.storage.from_(JOB_RESULTS_BUCKET).get_public_url(
             storage_path
@@ -1007,7 +1009,11 @@ async def job_result(
     if update_payload:
         supabase.table("jobs").update(update_payload).eq("id", job_id).execute()
 
-    return {"status": "ok", "artifacts": uploaded}
+    response = {"status": "ok", "artifacts": uploaded}
+    if upload_errors:
+        print(f"[job_result] Upload errors for {job_id}: {upload_errors}")
+        response["upload_errors"] = upload_errors
+    return response
 
 
 @app.get("/dashboard/workers")
