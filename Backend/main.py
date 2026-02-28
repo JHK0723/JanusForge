@@ -1,6 +1,7 @@
 import uuid
 import os
 import json
+import logging
 import google.generativeai as genai
 import re
 import optuna
@@ -29,6 +30,8 @@ if not GEMINI_API_KEY:
 # =====================================================
 
 app = FastAPI(title="JanusForge Backend", version="1.0")
+
+logger = logging.getLogger("uvicorn.error")
 
 genai.configure(api_key=GEMINI_API_KEY)
 
@@ -432,147 +435,151 @@ def _finalize_parent_job(parent_job_id: str):
 
 @app.post("/submit_job")
 def submit_job(request: JobRequest, user=Depends(get_current_user)):
-    if not is_google_drive_url(request.dataset_url):
-        raise HTTPException(
-            status_code=400, detail="Only Google Drive dataset URLs are allowed"
-        )
-
-    safe, vram = analyze_code_security(request.code_string)
-
-    if not safe:
-        raise HTTPException(status_code=403, detail="Malicious code detected")
-
-    hpo_n_trials = int(request.hpo_n_trials or 1)
-    hpo_enabled = bool(request.hpo_enabled or hpo_n_trials > 1)
-    if hpo_n_trials < 1:
-        raise HTTPException(status_code=400, detail="hpo_n_trials must be >= 1")
-
-    hpo_direction = _normalize_hpo_direction(request.hpo_direction)
-    if hpo_enabled and hpo_n_trials > MAX_HPO_TRIALS:
-        raise HTTPException(
-            status_code=400, detail=f"hpo_n_trials must be <= {MAX_HPO_TRIALS}"
-        )
-
-    if hpo_enabled and hpo_n_trials > 1:
-        if not OPTUNA_DB:
+    try:
+        if not is_google_drive_url(request.dataset_url):
             raise HTTPException(
-                status_code=500,
-                detail="SUPABASE_URI or DATABASE_URL is required for Optuna",
+                status_code=400, detail="Only Google Drive dataset URLs are allowed"
             )
 
-        parent_job_id = str(uuid.uuid4())
-        study_name = f"job_{parent_job_id}_study"
+        safe, vram = analyze_code_security(request.code_string)
 
-        try:
-            optuna.create_study(
-                study_name=study_name,
-                storage=OPTUNA_DB,
-                direction=hpo_direction,
-                load_if_exists=True,
-            )
-        except Exception as exc:
+        if not safe:
+            raise HTTPException(status_code=403, detail="Malicious code detected")
+
+        hpo_n_trials = int(request.hpo_n_trials or 1)
+        hpo_enabled = bool(request.hpo_enabled or hpo_n_trials > 1)
+        if hpo_n_trials < 1:
+            raise HTTPException(status_code=400, detail="hpo_n_trials must be >= 1")
+
+        hpo_direction = _normalize_hpo_direction(request.hpo_direction)
+        if hpo_enabled and hpo_n_trials > MAX_HPO_TRIALS:
             raise HTTPException(
-                status_code=500, detail=f"Failed to initialize Optuna study: {exc}"
+                status_code=400, detail=f"hpo_n_trials must be <= {MAX_HPO_TRIALS}"
             )
 
-        parent_summary = {
-            "mode": "hpo_parent",
-            "status": "running",
-            "study": study_name,
-            "direction": hpo_direction,
-            "hpo_progress": {
-                "total": hpo_n_trials,
-                "completed": 0,
-                "failed": 0,
-                "terminal": 0,
-            },
-        }
+        if hpo_enabled and hpo_n_trials > 1:
+            if not OPTUNA_DB:
+                raise HTTPException(
+                    status_code=500,
+                    detail="SUPABASE_URI or DATABASE_URL is required for Optuna",
+                )
 
-        supabase.table("jobs").insert(
-            {
-                "id": parent_job_id,
-                "researcher_id": user["id"],
-                "code_string": request.code_string,
-                "dataset_url": request.dataset_url,
-                "dataset_size": request.dataset_size,
-                "vram_tag": vram,
-                "optuna_study": study_name,
-                "status": "IN_PROGRESS",
-                "retry_count": 0,
-                "last_error": None,
-                "job_kind": "HPO_PARENT",
-                "parent_job_id": None,
-                "hpo_total_trials": hpo_n_trials,
-                "hpo_completed_trials": 0,
-                "hpo_failed_trials": 0,
-                "hpo_direction": hpo_direction,
-                "result_summary": json.dumps(parent_summary),
+            parent_job_id = str(uuid.uuid4())
+            study_name = f"job_{parent_job_id}_study"
+
+            try:
+                optuna.create_study(
+                    study_name=study_name,
+                    storage=OPTUNA_DB,
+                    direction=hpo_direction,
+                    load_if_exists=True,
+                )
+            except Exception as exc:
+                raise HTTPException(
+                    status_code=500, detail=f"Failed to initialize Optuna study: {exc}"
+                )
+
+            parent_summary = {
+                "mode": "hpo_parent",
+                "status": "running",
+                "study": study_name,
+                "direction": hpo_direction,
+                "hpo_progress": {
+                    "total": hpo_n_trials,
+                    "completed": 0,
+                    "failed": 0,
+                    "terminal": 0,
+                },
             }
-        ).execute()
 
-        trial_rows = []
-        for _ in range(hpo_n_trials):
-            trial_rows.append(
+            supabase.table("jobs").insert(
                 {
-                    "id": str(uuid.uuid4()),
+                    "id": parent_job_id,
                     "researcher_id": user["id"],
                     "code_string": request.code_string,
                     "dataset_url": request.dataset_url,
                     "dataset_size": request.dataset_size,
                     "vram_tag": vram,
                     "optuna_study": study_name,
-                    "status": "PENDING",
+                    "status": "IN_PROGRESS",
                     "retry_count": 0,
                     "last_error": None,
-                    "job_kind": "HPO_TRIAL",
-                    "parent_job_id": parent_job_id,
+                    "job_kind": "HPO_PARENT",
+                    "parent_job_id": None,
                     "hpo_total_trials": hpo_n_trials,
                     "hpo_completed_trials": 0,
                     "hpo_failed_trials": 0,
                     "hpo_direction": hpo_direction,
+                    "result_summary": json.dumps(parent_summary),
                 }
-            )
+            ).execute()
 
-        supabase.table("jobs").insert(trial_rows).execute()
+            trial_rows = []
+            for _ in range(hpo_n_trials):
+                trial_rows.append(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "researcher_id": user["id"],
+                        "code_string": request.code_string,
+                        "dataset_url": request.dataset_url,
+                        "dataset_size": request.dataset_size,
+                        "vram_tag": vram,
+                        "optuna_study": study_name,
+                        "status": "PENDING",
+                        "retry_count": 0,
+                        "last_error": None,
+                        "job_kind": "HPO_TRIAL",
+                        "parent_job_id": parent_job_id,
+                        "hpo_total_trials": hpo_n_trials,
+                        "hpo_completed_trials": 0,
+                        "hpo_failed_trials": 0,
+                        "hpo_direction": hpo_direction,
+                    }
+                )
+
+            supabase.table("jobs").insert(trial_rows).execute()
+
+            return {
+                "job_id": parent_job_id,
+                "vram_tag": vram,
+                "status": "submitted",
+                "job_kind": "HPO_PARENT",
+                "study_name": study_name,
+                "hpo_n_trials": hpo_n_trials,
+                "hpo_direction": hpo_direction,
+            }
+
+        job_id = str(uuid.uuid4())
+        supabase.table("jobs").insert(
+            {
+                "id": job_id,
+                "researcher_id": user["id"],
+                "code_string": request.code_string,
+                "dataset_url": request.dataset_url,
+                "dataset_size": request.dataset_size,
+                "vram_tag": vram,
+                "optuna_study": f"job_{job_id}_study",
+                "status": "PENDING",
+                "retry_count": 0,
+                "last_error": None,
+                "job_kind": "SINGLE",
+                "parent_job_id": None,
+                "hpo_total_trials": 1,
+                "hpo_completed_trials": 0,
+                "hpo_failed_trials": 0,
+                "hpo_direction": hpo_direction,
+            }
+        ).execute()
 
         return {
-            "job_id": parent_job_id,
+            "job_id": job_id,
             "vram_tag": vram,
             "status": "submitted",
-            "job_kind": "HPO_PARENT",
-            "study_name": study_name,
-            "hpo_n_trials": hpo_n_trials,
-            "hpo_direction": hpo_direction,
-        }
-
-    job_id = str(uuid.uuid4())
-    supabase.table("jobs").insert(
-        {
-            "id": job_id,
-            "researcher_id": user["id"],
-            "code_string": request.code_string,
-            "dataset_url": request.dataset_url,
-            "dataset_size": request.dataset_size,
-            "vram_tag": vram,
-            "optuna_study": f"job_{job_id}_study",
-            "status": "PENDING",
-            "retry_count": 0,
-            "last_error": None,
             "job_kind": "SINGLE",
-            "parent_job_id": None,
-            "hpo_total_trials": 1,
-            "hpo_completed_trials": 0,
-            "hpo_failed_trials": 0,
-            "hpo_direction": hpo_direction,
         }
-    ).execute()
-
-    return {
-        "job_id": job_id,
-        "vram_tag": vram,
-        "status": "submitted",
-        "job_kind": "SINGLE",
-    }
+    except Exception:
+        logger.exception("submit_job failed")
+        raise
 
 
 # =====================================================
