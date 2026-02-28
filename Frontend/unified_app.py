@@ -10,6 +10,11 @@ from supabase import create_client
 import json
 
 from Engine.worker_service import WorkerService
+from Frontend.session_store import (
+    clear_worker_session,
+    load_worker_session,
+    save_worker_session,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(REPO_ROOT / ".env")
@@ -67,6 +72,19 @@ def login_researcher(email: str, password: str) -> str:
         raise RuntimeError("Researcher login failed")
 
     return auth.session.access_token
+
+
+def _validate_worker_login(email: str, password: str) -> None:
+    supabase_url = os.getenv("SUPABASE_URL")
+    supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
+
+    if not supabase_url or not supabase_anon_key:
+        raise ValueError("SUPABASE_URL and SUPABASE_ANON_KEY are required")
+
+    client = create_client(supabase_url, supabase_anon_key)
+    auth = client.auth.sign_in_with_password({"email": email, "password": password})
+    if not auth or not auth.session:
+        raise RuntimeError("Worker login failed")
 
 
 def submit_job(
@@ -175,8 +193,46 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
     service = WorkerService()
     action = {"value": "idle"}
 
-    worker_email = os.getenv("WORKER_EMAIL", "(not set)")
-    backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me")
+    saved = load_worker_session()
+    worker_email = os.getenv("WORKER_EMAIL", "").strip()
+    backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").strip()
+    email_default = (saved.get("email") or worker_email).strip()
+    password_default = saved.get("password") or os.getenv("WORKER_PASSWORD", "")
+    backend_default = (saved.get("backend_url") or backend_url).strip().rstrip("/")
+
+    backend_field = ft.TextField(
+        label="Backend URL",
+        value=backend_default,
+        width=620,
+        border_radius=10,
+        focused_border_color=PALETTE["primary"],
+    )
+    email_field = ft.TextField(
+        label="Worker Email",
+        value=email_default,
+        width=620,
+        border_radius=10,
+        focused_border_color=PALETTE["primary"],
+    )
+    password_field = ft.TextField(
+        label="Worker Password",
+        value=password_default,
+        password=True,
+        can_reveal_password=True,
+        width=620,
+        border_radius=10,
+        focused_border_color=PALETTE["primary"],
+    )
+    worker_email_label = ft.Text(
+        f"Worker email (active): {worker_email or '(not set)'}",
+        size=13,
+        color=PALETTE["text_subtle"],
+    )
+    backend_label = ft.Text(
+        f"Backend URL: {backend_default}",
+        size=13,
+        color=PALETTE["text_subtle"],
+    )
 
     worker_identity = ft.Text("Worker ID: -", size=14, color=PALETTE["text"])
     connection_state = ft.Text(
@@ -358,6 +414,78 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
 
     quick_refresh.on_click = lambda _: render_state()
 
+    def on_worker_login(_):
+        nonlocal service
+        email = email_field.value.strip()
+        password = password_field.value
+        selected_backend = backend_field.value.strip().rstrip("/")
+        if not email or not password or not selected_backend:
+            status_message.value = "Status: worker email, password, and backend URL are required"
+            page.update()
+            return
+
+        status_message.value = "Status: validating worker login..."
+        page.update()
+
+        try:
+            _validate_worker_login(email, password)
+            save_worker_session(
+                email=email, password=password, backend_url=selected_backend
+            )
+            os.environ["WORKER_EMAIL"] = email
+            os.environ["WORKER_PASSWORD"] = password
+            os.environ["BACKEND_URL"] = selected_backend
+            previous = service
+            if previous.get_state().get("running"):
+                previous.stop(timeout=10)
+            service = WorkerService()
+            worker_email_label.value = f"Worker email (active): {email}"
+            backend_label.value = f"Backend URL: {selected_backend}"
+            status_message.value = "Status: worker login saved. Ready to connect."
+        except Exception as exc:
+            status_message.value = f"Status: worker login failed ({exc})"
+        page.update()
+
+    def on_clear_worker_login(_):
+        nonlocal service
+        try:
+            if service.get_state().get("running"):
+                service.stop(timeout=10)
+        except Exception:
+            pass
+        clear_worker_session()
+        os.environ.pop("WORKER_EMAIL", None)
+        os.environ.pop("WORKER_PASSWORD", None)
+        email_field.value = ""
+        password_field.value = ""
+        worker_email_label.value = "Worker email (active): (not set)"
+        status_message.value = "Status: worker credentials cleared"
+        action["value"] = "idle"
+        try:
+            service = WorkerService()
+        except Exception:
+            pass
+        refresh_button_label()
+        page.update()
+
+    login_button = ft.ElevatedButton(
+        text="Save Worker Login",
+        icon=ft.Icons.LOGIN,
+        on_click=on_worker_login,
+        style=ft.ButtonStyle(
+            bgcolor=PALETTE["primary"],
+            color="#FFFFFF",
+            shape=ft.RoundedRectangleBorder(radius=10),
+            padding=ft.padding.symmetric(horizontal=18, vertical=12),
+            text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600),
+        ),
+    )
+    clear_login_button = ft.TextButton(
+        text="Clear Worker Login",
+        icon=ft.Icons.DELETE_OUTLINE,
+        on_click=on_clear_worker_login,
+    )
+
     async def auto_refresh():
         while True:
             render_state()
@@ -383,21 +511,18 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
                     "Worker Console",
                     "Connect this machine to the JanusForge worker network and monitor runtime state.",
                     [
+                        backend_field,
+                        email_field,
+                        password_field,
+                        ft.Row(controls=[login_button, clear_login_button], spacing=8),
+                        ft.Divider(color=PALETTE["border"]),
+                        worker_email_label,
                         ft.Row(
                             controls=[connect_button, connect_spinner, quick_refresh],
                             spacing=10,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
-                        ft.Text(
-                            f"Worker email (env): {worker_email}",
-                            size=13,
-                            color=PALETTE["text_subtle"],
-                        ),
-                        ft.Text(
-                            f"Backend URL: {backend_url}",
-                            size=13,
-                            color=PALETTE["text_subtle"],
-                        ),
+                        backend_label,
                         connection_state,
                         worker_identity,
                         current_job,
