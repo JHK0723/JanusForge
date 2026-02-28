@@ -40,6 +40,11 @@ JanusForge is a distributed job execution prototype:
 - Worker sends presence updates via `/worker_presence`.
 - Idle presence is refreshed periodically to keep roster state accurate.
 
+6. Distributed HPO contract:
+- `POST /submit_job` may create one `HPO_PARENT` plus N `HPO_TRIAL` child jobs.
+- Child trials share the same `optuna_study` and can be executed across multiple workers.
+- Parent is finalized with best metric/params when all child trials are terminal.
+
 ## State Machines
 
 ### Job State
@@ -79,4 +84,3 @@ JanusForge is a distributed job execution prototype:
 4. Confirm `PENDING -> IN_PROGRESS -> COMPLETED`.
 5. Confirm worker credits increment.
 6. Confirm roster shows worker transitions.
-

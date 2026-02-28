@@ -11,6 +11,7 @@ The current demo scope is implemented and verified:
 - Job completion and credits update work.
 - Two-worker concurrent polling and assignment were tested.
 - Researcher and worker minimal Flet UIs are implemented.
+- Distributed HPO parent/child job fan-out with shared Optuna study is implemented.
 - Demo and run documentation is available.
 - Schema tracking file exists: `schema.sql`.
 

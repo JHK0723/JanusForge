@@ -8,7 +8,9 @@ load_dotenv()
 
 class BackendClient:
     def __init__(self):
-        self.backend_url = os.getenv("BACKEND_URL", "https://janusforge.zapdos.me").rstrip("/")
+        self.backend_url = os.getenv(
+            "BACKEND_URL", "https://janusforge.zapdos.me"
+        ).rstrip("/")
         supabase_url = os.getenv("SUPABASE_URL")
         supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
 
@@ -146,23 +148,6 @@ class BackendClient:
                 except Exception:
                     pass
 
-
-def _guess_content_type(filename: str) -> str:
-    name = filename.lower()
-    if name.endswith(".png"):
-        return "image/png"
-    if name.endswith(".jpg") or name.endswith(".jpeg"):
-        return "image/jpeg"
-    if name.endswith(".svg"):
-        return "image/svg+xml"
-    if name.endswith(".gif"):
-        return "image/gif"
-    if name.endswith(".webp"):
-        return "image/webp"
-    if name.endswith(".log") or name.endswith(".txt"):
-        return "text/plain"
-    return "application/octet-stream"
-
     def worker_presence(self, participating, current_job_id=None, online=True, hw=None):
         payload = {
             "worker_id": self.worker_id,
@@ -186,3 +171,19 @@ def _guess_content_type(filename: str) -> str:
         r.raise_for_status()
         return r.json()
 
+
+def _guess_content_type(filename: str) -> str:
+    name = filename.lower()
+    if name.endswith(".png"):
+        return "image/png"
+    if name.endswith(".jpg") or name.endswith(".jpeg"):
+        return "image/jpeg"
+    if name.endswith(".svg"):
+        return "image/svg+xml"
+    if name.endswith(".gif"):
+        return "image/gif"
+    if name.endswith(".webp"):
+        return "image/webp"
+    if name.endswith(".log") or name.endswith(".txt"):
+        return "text/plain"
+    return "application/octet-stream"

@@ -19,6 +19,12 @@
    - `POST /complete_job` on success, or
    - `POST /fail_job` on failure (auto-requeue until retry limit).
 
+## Distributed HPO Mode
+
+- Researcher can submit one HPO parent job plus N child trial jobs sharing one `optuna_study`.
+- Workers claim child trial jobs independently and run one Optuna `ask/tell` trial each.
+- Backend finalizes the parent when all child trials are terminal and stores the study best value/params.
+
 ## Worker Presence Model
 
 Workers publish presence to backend (`/worker_presence`) with:

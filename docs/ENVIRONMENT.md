@@ -20,4 +20,5 @@ Required in `.env`:
 Notes:
 
 - `SUPABASE_URI` should point to the same Postgres DB as `DATABASE_URL`.
+- Distributed HPO requires `SUPABASE_URI`/`DATABASE_URL` to be valid for shared Optuna study storage.
 - For demo simplicity, `SUPABASE_SERVICE_KEY` may be aligned with anon key if backend permissions allow it.

@@ -44,6 +44,12 @@ JanusForge is a distributed ML job system with three main parts:
 8. Worker heartbeat thread updates `last_heartbeat` periodically.
 9. Worker reports completion via `POST /complete_job` (awards credits), or failure via `POST /fail_job` (auto-requeue up to 3 retries).
 
+Distributed HPO mode is also supported:
+- researcher submits an HPO parent with `hpo_n_trials`,
+- backend fans out child trial jobs,
+- workers run trial subsets against the shared Optuna study,
+- backend finalizes parent with best metric + best params.
+
 ## Backend API
 
 Base URL example: `https://janusforge.zapdos.me`
@@ -55,6 +61,7 @@ Base URL example: `https://janusforge.zapdos.me`
 - `POST /heartbeat`: update `last_heartbeat` for assigned in-progress job.
 - `POST /complete_job`: mark job `COMPLETED` and add worker credits (`+15`).
 - `POST /fail_job`: mark job failed attempt and auto-requeue until retry limit.
+- `POST /submit_job` additionally accepts distributed HPO fields: `hpo_enabled`, `hpo_n_trials`, `hpo_direction`.
 - `POST /recover_jobs`: move stale `IN_PROGRESS` jobs back to `PENDING`.
 - `GET /job_status`: returns all jobs.
 - `GET /worker_status`: returns active job for one worker.
@@ -189,4 +196,3 @@ These rely on a running backend/Supabase setup and valid credentials in `.env`.
 - Backend enforces Google Drive URLs only for datasets.
 - Worker execution expects submitted code to print `METRIC=<float>`.
 - Failed jobs are auto-requeued up to 3 attempts; then marked `FAILED`.
-

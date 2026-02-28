@@ -118,6 +118,16 @@ set -a && source .env && set +a
 .venv/bin/python scripts/demo_submit_job.py
 ```
 
+Distributed HPO submission (shared Optuna study across workers):
+
+```bash
+set -a && source .env && set +a
+.venv/bin/python scripts/demo_submit_job.py \
+  --code-file scripts/demo_pytorch.py \
+  --hpo-trials 8 \
+  --hpo-direction maximize
+```
+
 ## 10. Verify Status
 
 Jobs:
@@ -134,6 +144,8 @@ curl -s https://janusforge.zapdos.me/dashboard/workers
 
 Expected flow:
 - Job goes `PENDING -> IN_PROGRESS -> COMPLETED` on success.
+- In distributed HPO mode, workers each execute child `HPO_TRIAL` jobs while one parent job tracks progress.
+- Parent job stores the best metric and best hyperparameters when all trials complete.
 - On failure, it auto-requeues up to 3 times, then becomes `FAILED`.
 
 ## 11. Optional: Run Frontends
@@ -161,4 +173,3 @@ This opens one window with tabs:
 - Job stuck/fails dataset download: use a real public Google Drive URL.
 - Login fails: verify Auth users exist and emails are confirmed.
 - `SUPABASE_URI missing`: set `SUPABASE_URI=$DATABASE_URL` in `.env`.
-

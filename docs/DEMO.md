@@ -75,14 +75,26 @@ Expected response:
 {'job_id': '...', 'vram_tag': 'LOW|HIGH', 'status': 'submitted'}
 ```
 
+Distributed HPO demo (recommended for hyperparameter showcase):
+
+```bash
+cd /home/zapdos/JanusForge
+set -a && source .env && set +a
+.venv/bin/python scripts/demo_submit_job.py \
+  --code-file scripts/demo_pytorch.py \
+  --hpo-trials 8 \
+  --hpo-direction maximize
+```
+
 ## What To Show During Demo
 
 1. Job appears in dashboard as `PENDING`, then `IN_PROGRESS`.
 2. One worker accepts the job.
 3. Worker log shows dataset download + `METRIC=<float>` output.
-4. Job moves to `COMPLETED`.
-5. Worker credits increment (+15).
-6. Worker roster shows live status updates.
+4. For HPO, multiple workers each claim `HPO_TRIAL` jobs from the same Optuna study.
+5. Parent HPO job moves to `COMPLETED` with best metric + best params in researcher results.
+6. Worker credits increment (+15).
+7. Worker roster shows live status updates.
 
 ## Live Verification Commands
 
@@ -103,4 +115,3 @@ Submit with an invalid/private Drive URL to show:
 - `Ctrl+C` in worker terminals
 - `Ctrl+C` in backend terminal
 - Close the Flet window or `Ctrl+C` in frontend terminal
-

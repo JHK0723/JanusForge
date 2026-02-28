@@ -26,4 +26,5 @@ Base URL: `https://janusforge.zapdos.me`
 - Dataset URL is restricted to Google Drive URLs.
 - `get_job` enforces VRAM compatibility (`LOW`/`HIGH` tags).
 - `fail_job` retries up to 3 attempts, then marks `FAILED`.
-
+- `submit_job` supports distributed HPO via `hpo_enabled`, `hpo_n_trials`, and `hpo_direction`.
+- In HPO mode, workers consume child trial jobs while backend finalizes parent job best metric/params.

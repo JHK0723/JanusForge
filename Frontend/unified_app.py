@@ -70,7 +70,13 @@ def login_researcher(email: str, password: str) -> str:
 
 
 def submit_job(
-    backend_url: str, token: str, code_string: str, dataset_url: str, dataset_size: int
+    backend_url: str,
+    token: str,
+    code_string: str,
+    dataset_url: str,
+    dataset_size: int,
+    hpo_trials: int,
+    hpo_direction: str,
 ) -> dict:
     resp = requests.post(
         f"{backend_url.rstrip('/')}/submit_job",
@@ -79,6 +85,9 @@ def submit_job(
             "code_string": code_string,
             "dataset_url": dataset_url,
             "dataset_size": dataset_size,
+            "hpo_enabled": hpo_trials > 1,
+            "hpo_n_trials": hpo_trials,
+            "hpo_direction": hpo_direction,
         },
         timeout=30,
     )
@@ -86,19 +95,30 @@ def submit_job(
     return resp.json()
 
 
-def _metric_card(title: str, value: str, accent: str = PALETTE["primary"]) -> ft.Container:
+def _metric_card(
+    title: str, value: str, accent: str = PALETTE["primary"]
+) -> ft.Container:
     return ft.Container(
         content=ft.Column(
             controls=[
                 ft.Row(
                     controls=[
-                        ft.Container(width=6, height=6, bgcolor=accent, border_radius=6),
-                        ft.Text(title, size=12, color=PALETTE["text_subtle"], weight=ft.FontWeight.W_500),
+                        ft.Container(
+                            width=6, height=6, bgcolor=accent, border_radius=6
+                        ),
+                        ft.Text(
+                            title,
+                            size=12,
+                            color=PALETTE["text_subtle"],
+                            weight=ft.FontWeight.W_500,
+                        ),
                     ],
                     spacing=6,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
-                ft.Text(value, size=22, color=PALETTE["text"], weight=ft.FontWeight.W_700),
+                ft.Text(
+                    value, size=22, color=PALETTE["text"], weight=ft.FontWeight.W_700
+                ),
             ],
             spacing=6,
         ),
@@ -118,10 +138,15 @@ def _section(title: str, subtitle: str, controls: list[ft.Control]) -> ft.Contai
                     content=ft.Row(
                         controls=[
                             ft.Text(
-                                title, size=17, weight=ft.FontWeight.W_600, color=PALETTE["text"]
+                                title,
+                                size=17,
+                                weight=ft.FontWeight.W_600,
+                                color=PALETTE["text"],
                             ),
                             ft.Container(
-                                content=ft.Text(subtitle, size=12, color=PALETTE["text_subtle"]),
+                                content=ft.Text(
+                                    subtitle, size=12, color=PALETTE["text_subtle"]
+                                ),
                                 bgcolor=PALETTE["surface_alt"],
                                 border=ft.border.all(1, PALETTE["border"]),
                                 border_radius=20,
@@ -155,7 +180,10 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
 
     worker_identity = ft.Text("Worker ID: -", size=14, color=PALETTE["text"])
     connection_state = ft.Text(
-        "Connection: Disconnected", size=16, weight=ft.FontWeight.W_600, color=PALETTE["text"]
+        "Connection: Disconnected",
+        size=16,
+        weight=ft.FontWeight.W_600,
+        color=PALETTE["text"],
     )
     current_job = ft.Text("Current job: -", size=14, color=PALETTE["text"])
     phase = ft.Text("Phase: INIT", size=14, color=PALETTE["text"])
@@ -163,7 +191,9 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
     last_metric = ft.Text("Last metric: -", size=13, color=PALETTE["text_muted"])
     status_message = ft.Text("Status: Idle", size=13, color=PALETTE["text_muted"])
     hardware_text = ft.Text("", size=13, color=PALETTE["text_subtle"])
-    connect_spinner = ft.ProgressRing(width=18, height=18, visible=False, stroke_width=2)
+    connect_spinner = ft.ProgressRing(
+        width=18, height=18, visible=False, stroke_width=2
+    )
 
     connect_button = ft.ElevatedButton(
         text="Connect",
@@ -291,7 +321,9 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
         running = bool(st.get("running"))
 
         worker_identity.value = f"Worker ID: {worker_id[:8] if worker_id else '-'}"
-        connection_state.value = f"Connection: {'Connected' if running else 'Disconnected'}"
+        connection_state.value = (
+            f"Connection: {'Connected' if running else 'Disconnected'}"
+        )
         current_job.value = f"Current job: {st.get('current_job_id') or '-'}"
         phase.value = f"Phase: {st.get('phase') or '-'}"
         hb = st.get("last_heartbeat")
@@ -309,7 +341,11 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
         worker_metrics.controls = [
             _metric_card("Connection", "Connected" if running else "Disconnected"),
             _metric_card("Phase", str(st.get("phase") or "-"), accent=PALETTE["info"]),
-            _metric_card("Current Job", str(st.get("current_job_id") or "-"), accent=PALETTE["success"]),
+            _metric_card(
+                "Current Job",
+                str(st.get("current_job_id") or "-"),
+                accent=PALETTE["success"],
+            ),
         ]
 
         if action["value"] == "connecting" and running:
@@ -353,10 +389,14 @@ def _build_worker_tab(page: ft.Page, auto_start: bool = False) -> ft.Control:
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
                         ft.Text(
-                            f"Worker email (env): {worker_email}", size=13, color=PALETTE["text_subtle"]
+                            f"Worker email (env): {worker_email}",
+                            size=13,
+                            color=PALETTE["text_subtle"],
                         ),
                         ft.Text(
-                            f"Backend URL: {backend_url}", size=13, color=PALETTE["text_subtle"]
+                            f"Backend URL: {backend_url}",
+                            size=13,
+                            color=PALETTE["text_subtle"],
                         ),
                         connection_state,
                         worker_identity,
@@ -411,14 +451,34 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         border_radius=10,
         focused_border_color=PALETTE["primary"],
     )
-    selected_code_file = ft.Text("Code file: none selected", size=13, color=PALETTE["text_subtle"])
+    hpo_trials_field = ft.TextField(
+        label="HPO Trials",
+        value="1",
+        width=180,
+        border_radius=10,
+        focused_border_color=PALETTE["primary"],
+    )
+    hpo_direction_field = ft.Dropdown(
+        label="HPO Direction",
+        width=200,
+        value="maximize",
+        options=[
+            ft.dropdown.Option("maximize"),
+            ft.dropdown.Option("minimize"),
+        ],
+    )
+    selected_code_file = ft.Text(
+        "Code file: none selected", size=13, color=PALETTE["text_subtle"]
+    )
     selected_code_string = {"value": ""}
 
     jobs_table = ft.DataTable(
         columns=[
             ft.DataColumn(label=ft.Text("View")),
             ft.DataColumn(label=ft.Text("Job ID")),
+            ft.DataColumn(label=ft.Text("Kind")),
             ft.DataColumn(label=ft.Text("Status")),
+            ft.DataColumn(label=ft.Text("Progress")),
             ft.DataColumn(label=ft.Text("Assigned To")),
             ft.DataColumn(label=ft.Text("Retries")),
             ft.DataColumn(label=ft.Text("Last Error")),
@@ -468,8 +528,17 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
 
     leaderboard_header = ft.Row(
         controls=[
-            ft.Text("Top Results", size=13, weight=ft.FontWeight.W_600, color=PALETTE["text"]),
-            ft.Text("Completed jobs ranked by metric.", size=12, color=PALETTE["text_subtle"]),
+            ft.Text(
+                "Top Results",
+                size=13,
+                weight=ft.FontWeight.W_600,
+                color=PALETTE["text"],
+            ),
+            ft.Text(
+                "Completed jobs ranked by metric.",
+                size=12,
+                color=PALETTE["text_subtle"],
+            ),
         ],
         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
     )
@@ -481,6 +550,7 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
 
     result_metric = ft.Text("Metric: -", size=13, color=PALETTE["text"])
     result_status = ft.Text("Status: -", size=13, color=PALETTE["text"])
+    result_best_params = ft.Text("Best params: -", size=13, color=PALETTE["text"])
     result_summary = ft.Text("Summary: -", size=13, color=PALETTE["text_muted"])
     result_error = ft.Text("Last error: -", size=12, color=PALETTE["text_subtle"])
     result_log_field = ft.TextField(
@@ -521,7 +591,9 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             return
 
         selected_code_string["value"] = code
-        selected_code_file.value = f"Code file: {Path(file_path).name} ({len(code)} chars)"
+        selected_code_file.value = (
+            f"Code file: {Path(file_path).name} ({len(code)} chars)"
+        )
         page.update()
 
     picker = ft.FilePicker(on_result=on_pick_file)
@@ -540,6 +612,19 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                 return []
         return []
 
+    def _parse_summary(value):
+        if not value:
+            return None
+        if isinstance(value, dict):
+            return value
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+                return parsed if isinstance(parsed, dict) else None
+            except Exception:
+                return None
+        return None
+
     def _select_job(job_id: str, auto_load_log: bool = True):
         selected_job_id["value"] = job_id
         job = next((j for j in jobs_cache["value"] if j.get("id") == job_id), None)
@@ -549,14 +634,46 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         metric = job.get("result_metric")
         result_metric.value = f"Metric: {metric if metric is not None else '-'}"
         result_status.value = f"Status: {job.get('status') or '-'}"
-        result_summary.value = f"Summary: {job.get('result_summary') or '-'}"
+
+        summary_obj = _parse_summary(job.get("result_summary"))
+        best_params = job.get("result_best_params")
+        if not best_params and summary_obj:
+            best_params = summary_obj.get("best_params")
+        if isinstance(best_params, str):
+            try:
+                parsed_best = json.loads(best_params)
+                if isinstance(parsed_best, dict):
+                    best_params = parsed_best
+            except Exception:
+                pass
+
+        if isinstance(best_params, dict) and best_params:
+            pretty = ", ".join([f"{k}={v}" for k, v in best_params.items()])
+            result_best_params.value = f"Best params: {pretty}"
+        else:
+            result_best_params.value = "Best params: -"
+
+        if summary_obj and summary_obj.get("hpo_progress"):
+            p = summary_obj["hpo_progress"]
+            result_summary.value = (
+                f"Summary: {summary_obj.get('status', 'running')} | "
+                f"trials {p.get('terminal', 0)}/{p.get('total', 0)} "
+                f"(ok={p.get('completed', 0)} failed={p.get('failed', 0)})"
+            )
+        else:
+            result_summary.value = f"Summary: {job.get('result_summary') or '-'}"
+
         result_error.value = f"Last error: {job.get('last_error') or '-'}"
 
         artifacts = _parse_artifacts(job.get("result_artifacts"))
-        images = [a for a in artifacts if str(a.get("content_type", "")).startswith("image/")]
+        images = [
+            a for a in artifacts if str(a.get("content_type", "")).startswith("image/")
+        ]
         result_images.controls = [
             ft.Container(
-                content=ft.Image(src=a.get("url", ""), width=300, height=200, fit=ft.ImageFit.CONTAIN),
+                content=ft.Image(
+                    src=a.get("url", ""), width=300, height=200, fit=ft.ImageFit.CONTAIN
+                ),
                 bgcolor=PALETTE["surface_alt"],
                 border=ft.border.all(1, PALETTE["border"]),
                 border_radius=10,
@@ -615,6 +732,17 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             page.update()
             return
 
+        try:
+            hpo_trials = int(hpo_trials_field.value.strip())
+            if hpo_trials < 1:
+                raise ValueError
+        except Exception:
+            submission_status.value = "HPO trials must be an integer >= 1"
+            page.update()
+            return
+
+        hpo_direction = str(hpo_direction_field.value or "maximize")
+
         submission_status.value = "Submitting job..."
         page.update()
 
@@ -626,10 +754,16 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                 code_string=selected_code_string["value"],
                 dataset_url=dataset_url,
                 dataset_size=dataset_size,
+                hpo_trials=hpo_trials,
+                hpo_direction=hpo_direction,
             )
-            submission_status.value = (
-                f"Submitted: job_id={result.get('job_id')} vram={result.get('vram_tag')}"
-            )
+            if result.get("job_kind") == "HPO_PARENT":
+                submission_status.value = (
+                    f"Submitted HPO parent: job_id={result.get('job_id')} "
+                    f"study={result.get('study_name')} trials={result.get('hpo_n_trials')}"
+                )
+            else:
+                submission_status.value = f"Submitted: job_id={result.get('job_id')} vram={result.get('vram_tag')}"
         except Exception as exc:
             submission_status.value = f"Submit failed: {exc}"
 
@@ -648,12 +782,23 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             page.update()
             return
 
+        all_jobs = jobs
+        jobs = [j for j in all_jobs if j.get("job_kind") != "HPO_TRIAL"]
         jobs_cache["value"] = jobs
 
         def _make_select_handler(job_id: str | None):
             if not job_id:
                 return None
             return lambda e: _select_job(job_id)
+
+        def _progress_text(item: dict) -> str:
+            total = item.get("hpo_total_trials")
+            if not total:
+                return "-"
+            completed = int(item.get("hpo_completed_trials") or 0)
+            failed_count = int(item.get("hpo_failed_trials") or 0)
+            terminal = completed + failed_count
+            return f"{terminal}/{total}"
 
         jobs_table.rows = [
             ft.DataRow(
@@ -671,9 +816,15 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                         )
                     ),
                     ft.DataCell(ft.Text(str(j.get("id", ""))[:8])),
+                    ft.DataCell(ft.Text(str(j.get("job_kind", "SINGLE")))),
                     ft.DataCell(ft.Text(str(j.get("status", "")))),
+                    ft.DataCell(ft.Text(_progress_text(j))),
                     ft.DataCell(
-                        ft.Text(str(j.get("assigned_to", ""))[:8] if j.get("assigned_to") else "-")
+                        ft.Text(
+                            str(j.get("assigned_to", ""))[:8]
+                            if j.get("assigned_to")
+                            else "-"
+                        )
                     ),
                     ft.DataCell(ft.Text(str(j.get("retry_count", 0)))),
                     ft.DataCell(ft.Text(str(j.get("last_error", "-"))[:50])),
@@ -705,7 +856,9 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             ft.Container(
                 content=ft.Row(
                     controls=[
-                        ft.Text(str(item.get("id", ""))[:8], size=12, color=PALETTE["text"]),
+                        ft.Text(
+                            str(item.get("id", ""))[:8], size=12, color=PALETTE["text"]
+                        ),
                         ft.Text(
                             f"metric={item.get('result_metric')}",
                             size=12,
@@ -728,10 +881,16 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
         ]
         if not leaderboard_rows.controls:
             leaderboard_rows.controls = [
-                ft.Text("No completed jobs with metrics yet.", size=12, color=PALETTE["text_subtle"])
+                ft.Text(
+                    "No completed jobs with metrics yet.",
+                    size=12,
+                    color=PALETTE["text_subtle"],
+                )
             ]
 
-        if selected_job_id["value"]:
+        if selected_job_id["value"] and any(
+            j.get("id") == selected_job_id["value"] for j in jobs
+        ):
             _select_job(selected_job_id["value"], auto_load_log=False)
 
         workers_table.rows = [
@@ -742,7 +901,11 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                     ft.DataCell(ft.Text(str(w.get("online", "")))),
                     ft.DataCell(ft.Text(str(w.get("participating", "")))),
                     ft.DataCell(
-                        ft.Text(str(w.get("current_job_id", "-"))[:8] if w.get("current_job_id") else "-")
+                        ft.Text(
+                            str(w.get("current_job_id", "-"))[:8]
+                            if w.get("current_job_id")
+                            else "-"
+                        )
                     ),
                     ft.DataCell(ft.Text(str(w.get("credits", 0)))),
                     ft.DataCell(ft.Text(str(w.get("total_jobs_run", 0)))),
@@ -797,13 +960,21 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
             controls=[
                 _section(
                     "Researcher Dashboard",
-                    "Submit jobs from local Python files and monitor worker/job state.",
+                    "Submit single jobs or distributed HPO studies and monitor worker/job state.",
                     [
-                        ft.Row(controls=[researcher_email_field, researcher_password_field], wrap=True),
+                        ft.Row(
+                            controls=[
+                                researcher_email_field,
+                                researcher_password_field,
+                            ],
+                            wrap=True,
+                        ),
                         dataset_url_field,
                         ft.Row(
                             controls=[
                                 dataset_size_field,
+                                hpo_trials_field,
+                                hpo_direction_field,
                                 ft.ElevatedButton(
                                     "Choose Python File",
                                     icon=ft.Icons.UPLOAD_FILE,
@@ -843,9 +1014,17 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                 ),
                 _section(
                     "Job Results",
-                    "Use View in the jobs table to load final metrics, logs, and plots.",
+                    "Use View in the jobs table to load metrics, best params, logs, and plots.",
                     [
-                        ft.Row(controls=[result_metric, result_status, result_error], wrap=True),
+                        ft.Row(
+                            controls=[
+                                result_metric,
+                                result_status,
+                                result_best_params,
+                                result_error,
+                            ],
+                            wrap=True,
+                        ),
                         result_summary,
                         ft.Text("Plots", size=12, color=PALETTE["text_subtle"]),
                         result_images,
@@ -854,7 +1033,10 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                     ],
                 ),
                 ft.Row(
-                    controls=[summary, ft.Row(controls=[refresh_now_button, refresh_ring], spacing=8)],
+                    controls=[
+                        summary,
+                        ft.Row(controls=[refresh_now_button, refresh_ring], spacing=8),
+                    ],
                     wrap=True,
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
@@ -862,12 +1044,22 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
                 _section(
                     "Worker Roster",
                     "Connected workers and runtime capabilities.",
-                    [ft.Container(content=ft.Row([workers_table], scroll=ft.ScrollMode.AUTO), padding=4)],
+                    [
+                        ft.Container(
+                            content=ft.Row([workers_table], scroll=ft.ScrollMode.AUTO),
+                            padding=4,
+                        )
+                    ],
                 ),
                 _section(
                     "Jobs",
                     "Live job execution states and assignment.",
-                    [ft.Container(content=ft.Row([jobs_table], scroll=ft.ScrollMode.AUTO), padding=4)],
+                    [
+                        ft.Container(
+                            content=ft.Row([jobs_table], scroll=ft.ScrollMode.AUTO),
+                            padding=4,
+                        )
+                    ],
                 ),
             ],
             spacing=14,
@@ -877,7 +1069,9 @@ def _build_researcher_tab(page: ft.Page) -> ft.Control:
     )
 
 
-def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool = False):
+def main(
+    page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool = False
+):
     page.title = "JanusForge Control Center"
     page.window_width = 1440
     page.window_height = 920
@@ -959,20 +1153,28 @@ def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool
                                                         ft.Icon(
                                                             ft.Icons.CLOUD_OUTLINED,
                                                             size=16,
-                                                            color=PALETTE["text_subtle"],
+                                                            color=PALETTE[
+                                                                "text_subtle"
+                                                            ],
                                                         ),
                                                         ft.Text(
                                                             backend_host,
                                                             size=12,
-                                                            color=PALETTE["text_subtle"],
+                                                            color=PALETTE[
+                                                                "text_subtle"
+                                                            ],
                                                         ),
                                                     ],
                                                     spacing=6,
                                                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                                                 ),
-                                                border=ft.border.all(1, PALETTE["border"]),
+                                                border=ft.border.all(
+                                                    1, PALETTE["border"]
+                                                ),
                                                 border_radius=20,
-                                                padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                                                padding=ft.padding.symmetric(
+                                                    horizontal=12, vertical=6
+                                                ),
                                                 bgcolor=PALETTE["surface"],
                                             ),
                                             ft.Container(
@@ -982,9 +1184,13 @@ def main(page: ft.Page, default_tab: str = "researcher", auto_start_worker: bool
                                                     color=PALETTE["primary"],
                                                     weight=ft.FontWeight.W_600,
                                                 ),
-                                                border=ft.border.all(1, PALETTE["border"]),
+                                                border=ft.border.all(
+                                                    1, PALETTE["border"]
+                                                ),
                                                 border_radius=20,
-                                                padding=ft.padding.symmetric(horizontal=12, vertical=6),
+                                                padding=ft.padding.symmetric(
+                                                    horizontal=12, vertical=6
+                                                ),
                                                 bgcolor=PALETTE["surface_alt"],
                                             ),
                                         ],

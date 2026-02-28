@@ -1,13 +1,16 @@
 import uuid
+import os
+import json
 import google.generativeai as genai
 import re
+import optuna
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, Depends, UploadFile, File, Form
 from pydantic import BaseModel
 
 from database import supabase
-from config import GEMINI_API_KEY
+from config import GEMINI_API_KEY, DATABASE_URL
 from auth import get_current_user
 
 from datetime import datetime, timedelta, timezone
@@ -31,6 +34,9 @@ genai.configure(api_key=GEMINI_API_KEY)
 
 JOB_RESULTS_BUCKET = "job-results"
 _bucket_checked = False
+OPTUNA_DB = os.getenv("SUPABASE_URI") or DATABASE_URL
+DEFAULT_HPO_DIRECTION = "maximize"
+MAX_HPO_TRIALS = 200
 
 
 def ensure_results_bucket():
@@ -49,7 +55,6 @@ def ensure_results_bucket():
     _bucket_checked = True
 
 
-
 # =====================================================
 # Request Models
 # =====================================================
@@ -59,6 +64,9 @@ class JobRequest(BaseModel):
     code_string: str
     dataset_url: str
     dataset_size: int
+    hpo_enabled: bool = False
+    hpo_n_trials: int | None = None
+    hpo_direction: str | None = None
 
 
 class WorkerRegisterRequest(BaseModel):
@@ -223,6 +231,200 @@ def parse_iso(ts: str | None):
     return None
 
 
+def _normalize_hpo_direction(direction: str | None) -> str:
+    normalized = str(direction or DEFAULT_HPO_DIRECTION).strip().lower()
+    if normalized not in {"minimize", "maximize"}:
+        return DEFAULT_HPO_DIRECTION
+    return normalized
+
+
+def _finalize_parent_job(parent_job_id: str):
+    parent_query = (
+        supabase.table("jobs")
+        .select("id,status,optuna_study,hpo_total_trials,hpo_direction")
+        .eq("id", parent_job_id)
+        .eq("job_kind", "HPO_PARENT")
+        .limit(1)
+        .execute()
+    )
+    if not parent_query.data:
+        return None
+
+    parent = parent_query.data[0]
+    child_query = (
+        supabase.table("jobs")
+        .select("status")
+        .eq("parent_job_id", parent_job_id)
+        .eq("job_kind", "HPO_TRIAL")
+        .execute()
+    )
+    children = child_query.data or []
+
+    total_trials = int(parent.get("hpo_total_trials") or len(children) or 0)
+    completed_trials = len([c for c in children if c.get("status") == "COMPLETED"])
+    failed_trials = len([c for c in children if c.get("status") == "FAILED"])
+    terminal_trials = completed_trials + failed_trials
+
+    progress_payload = {
+        "mode": "hpo_parent",
+        "status": "running",
+        "study": parent.get("optuna_study"),
+        "hpo_progress": {
+            "total": total_trials,
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "terminal": terminal_trials,
+        },
+    }
+
+    if total_trials <= 0:
+        supabase.table("jobs").update(
+            {
+                "status": "FAILED",
+                "hpo_completed_trials": completed_trials,
+                "hpo_failed_trials": failed_trials,
+                "last_error": "HPO parent has no child trials",
+                "result_summary": json.dumps(progress_payload),
+                "completed_at": datetime.utcnow().isoformat(),
+            }
+        ).eq("id", parent_job_id).execute()
+        return {
+            "finalized": True,
+            "status": "FAILED",
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "total": total_trials,
+        }
+
+    if terminal_trials < total_trials:
+        supabase.table("jobs").update(
+            {
+                "status": "IN_PROGRESS",
+                "hpo_completed_trials": completed_trials,
+                "hpo_failed_trials": failed_trials,
+                "result_summary": json.dumps(progress_payload),
+            }
+        ).eq("id", parent_job_id).execute()
+        return {
+            "finalized": False,
+            "status": "IN_PROGRESS",
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "total": total_trials,
+        }
+
+    if completed_trials == 0:
+        progress_payload["status"] = "failed"
+        progress_payload["message"] = "All HPO trials failed"
+        supabase.table("jobs").update(
+            {
+                "status": "FAILED",
+                "hpo_completed_trials": completed_trials,
+                "hpo_failed_trials": failed_trials,
+                "result_summary": json.dumps(progress_payload),
+                "last_error": "All HPO trials failed",
+                "completed_at": datetime.utcnow().isoformat(),
+            }
+        ).eq("id", parent_job_id).execute()
+        return {
+            "finalized": True,
+            "status": "FAILED",
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "total": total_trials,
+        }
+
+    if not OPTUNA_DB:
+        progress_payload["status"] = "failed"
+        progress_payload["message"] = (
+            "SUPABASE_URI or DATABASE_URL is required for Optuna"
+        )
+        supabase.table("jobs").update(
+            {
+                "status": "FAILED",
+                "hpo_completed_trials": completed_trials,
+                "hpo_failed_trials": failed_trials,
+                "result_summary": json.dumps(progress_payload),
+                "last_error": "SUPABASE_URI or DATABASE_URL is required for Optuna",
+                "completed_at": datetime.utcnow().isoformat(),
+            }
+        ).eq("id", parent_job_id).execute()
+        return {
+            "finalized": True,
+            "status": "FAILED",
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "total": total_trials,
+        }
+
+    try:
+        study = optuna.create_study(
+            study_name=parent["optuna_study"],
+            storage=OPTUNA_DB,
+            direction=_normalize_hpo_direction(parent.get("hpo_direction")),
+            load_if_exists=True,
+        )
+        best_trial = study.best_trial
+        best_value = best_trial.value
+        best_params = dict(best_trial.params or {})
+    except Exception as exc:
+        progress_payload["status"] = "failed"
+        progress_payload["message"] = f"Failed to finalize study: {exc}"
+        supabase.table("jobs").update(
+            {
+                "status": "FAILED",
+                "hpo_completed_trials": completed_trials,
+                "hpo_failed_trials": failed_trials,
+                "result_summary": json.dumps(progress_payload),
+                "last_error": f"HPO finalize error: {exc}",
+                "completed_at": datetime.utcnow().isoformat(),
+            }
+        ).eq("id", parent_job_id).execute()
+        return {
+            "finalized": True,
+            "status": "FAILED",
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "total": total_trials,
+        }
+
+    result_summary = {
+        "mode": "hpo_parent",
+        "status": "completed",
+        "study": parent.get("optuna_study"),
+        "direction": _normalize_hpo_direction(parent.get("hpo_direction")),
+        "best_value": best_value,
+        "best_params": best_params,
+        "hpo_progress": {
+            "total": total_trials,
+            "completed": completed_trials,
+            "failed": failed_trials,
+            "terminal": terminal_trials,
+        },
+    }
+    supabase.table("jobs").update(
+        {
+            "status": "COMPLETED",
+            "result_metric": best_value,
+            "result_best_params": best_params,
+            "result_summary": json.dumps(result_summary),
+            "hpo_completed_trials": completed_trials,
+            "hpo_failed_trials": failed_trials,
+            "last_error": None,
+            "completed_at": datetime.utcnow().isoformat(),
+        }
+    ).eq("id", parent_job_id).execute()
+    return {
+        "finalized": True,
+        "status": "COMPLETED",
+        "completed": completed_trials,
+        "failed": failed_trials,
+        "total": total_trials,
+        "best_value": best_value,
+        "best_params": best_params,
+    }
+
+
 # =====================================================
 # Submit Job Endpoint
 # =====================================================
@@ -240,8 +442,110 @@ def submit_job(request: JobRequest, user=Depends(get_current_user)):
     if not safe:
         raise HTTPException(status_code=403, detail="Malicious code detected")
 
-    job_id = str(uuid.uuid4())
+    hpo_n_trials = int(request.hpo_n_trials or 1)
+    hpo_enabled = bool(request.hpo_enabled or hpo_n_trials > 1)
+    if hpo_n_trials < 1:
+        raise HTTPException(status_code=400, detail="hpo_n_trials must be >= 1")
 
+    hpo_direction = _normalize_hpo_direction(request.hpo_direction)
+    if hpo_enabled and hpo_n_trials > MAX_HPO_TRIALS:
+        raise HTTPException(
+            status_code=400, detail=f"hpo_n_trials must be <= {MAX_HPO_TRIALS}"
+        )
+
+    if hpo_enabled and hpo_n_trials > 1:
+        if not OPTUNA_DB:
+            raise HTTPException(
+                status_code=500,
+                detail="SUPABASE_URI or DATABASE_URL is required for Optuna",
+            )
+
+        parent_job_id = str(uuid.uuid4())
+        study_name = f"job_{parent_job_id}_study"
+
+        try:
+            optuna.create_study(
+                study_name=study_name,
+                storage=OPTUNA_DB,
+                direction=hpo_direction,
+                load_if_exists=True,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500, detail=f"Failed to initialize Optuna study: {exc}"
+            )
+
+        parent_summary = {
+            "mode": "hpo_parent",
+            "status": "running",
+            "study": study_name,
+            "direction": hpo_direction,
+            "hpo_progress": {
+                "total": hpo_n_trials,
+                "completed": 0,
+                "failed": 0,
+                "terminal": 0,
+            },
+        }
+
+        supabase.table("jobs").insert(
+            {
+                "id": parent_job_id,
+                "researcher_id": user["id"],
+                "code_string": request.code_string,
+                "dataset_url": request.dataset_url,
+                "dataset_size": request.dataset_size,
+                "vram_tag": vram,
+                "optuna_study": study_name,
+                "status": "IN_PROGRESS",
+                "retry_count": 0,
+                "last_error": None,
+                "job_kind": "HPO_PARENT",
+                "parent_job_id": None,
+                "hpo_total_trials": hpo_n_trials,
+                "hpo_completed_trials": 0,
+                "hpo_failed_trials": 0,
+                "hpo_direction": hpo_direction,
+                "result_summary": json.dumps(parent_summary),
+            }
+        ).execute()
+
+        trial_rows = []
+        for _ in range(hpo_n_trials):
+            trial_rows.append(
+                {
+                    "id": str(uuid.uuid4()),
+                    "researcher_id": user["id"],
+                    "code_string": request.code_string,
+                    "dataset_url": request.dataset_url,
+                    "dataset_size": request.dataset_size,
+                    "vram_tag": vram,
+                    "optuna_study": study_name,
+                    "status": "PENDING",
+                    "retry_count": 0,
+                    "last_error": None,
+                    "job_kind": "HPO_TRIAL",
+                    "parent_job_id": parent_job_id,
+                    "hpo_total_trials": hpo_n_trials,
+                    "hpo_completed_trials": 0,
+                    "hpo_failed_trials": 0,
+                    "hpo_direction": hpo_direction,
+                }
+            )
+
+        supabase.table("jobs").insert(trial_rows).execute()
+
+        return {
+            "job_id": parent_job_id,
+            "vram_tag": vram,
+            "status": "submitted",
+            "job_kind": "HPO_PARENT",
+            "study_name": study_name,
+            "hpo_n_trials": hpo_n_trials,
+            "hpo_direction": hpo_direction,
+        }
+
+    job_id = str(uuid.uuid4())
     supabase.table("jobs").insert(
         {
             "id": job_id,
@@ -254,10 +558,21 @@ def submit_job(request: JobRequest, user=Depends(get_current_user)):
             "status": "PENDING",
             "retry_count": 0,
             "last_error": None,
+            "job_kind": "SINGLE",
+            "parent_job_id": None,
+            "hpo_total_trials": 1,
+            "hpo_completed_trials": 0,
+            "hpo_failed_trials": 0,
+            "hpo_direction": hpo_direction,
         }
     ).execute()
 
-    return {"job_id": job_id, "vram_tag": vram, "status": "submitted"}
+    return {
+        "job_id": job_id,
+        "vram_tag": vram,
+        "status": "submitted",
+        "job_kind": "SINGLE",
+    }
 
 
 # =====================================================
@@ -321,6 +636,7 @@ def get_job(worker_id: str, vram_gb: int, user=Depends(get_current_user)):
             supabase.table("jobs")
             .select("*")
             .eq("status", "PENDING")
+            .in_("job_kind", ["SINGLE", "HPO_TRIAL"])
             .in_("vram_tag", ["LOW", "HIGH"])
             .order("created_at", desc=False)
             .limit(1)
@@ -332,6 +648,7 @@ def get_job(worker_id: str, vram_gb: int, user=Depends(get_current_user)):
             supabase.table("jobs")
             .select("*")
             .eq("status", "PENDING")
+            .in_("job_kind", ["SINGLE", "HPO_TRIAL"])
             .eq("vram_tag", "LOW")
             .order("created_at", desc=False)
             .limit(1)
@@ -376,7 +693,7 @@ def complete_job(request: CompleteJobRequest, user=Depends(get_current_user)):
 
     job_check = (
         supabase.table("jobs")
-        .select("*")
+        .select("id,parent_job_id,job_kind")
         .eq("id", request.job_id)
         .eq("assigned_to", request.worker_id)
         .eq("status", "IN_PROGRESS")
@@ -411,7 +728,15 @@ def complete_job(request: CompleteJobRequest, user=Depends(get_current_user)):
         {"credits": new_credits, "total_jobs_run": new_total_jobs}
     ).eq("username", request.worker_id).execute()
 
-    return {"status": "completed", "credits_awarded": 15}
+    job_row = job_check.data[0]
+    parent_update = None
+    if job_row.get("job_kind") == "HPO_TRIAL" and job_row.get("parent_job_id"):
+        parent_update = _finalize_parent_job(job_row["parent_job_id"])
+
+    response = {"status": "completed", "credits_awarded": 15}
+    if parent_update:
+        response["parent_update"] = parent_update
+    return response
 
 
 # =====================================================
@@ -426,7 +751,7 @@ def fail_job(request: FailJobRequest, user=Depends(get_current_user)):
 
     job_check = (
         supabase.table("jobs")
-        .select("id,retry_count")
+        .select("id,retry_count,parent_job_id,job_kind")
         .eq("id", request.job_id)
         .eq("assigned_to", request.worker_id)
         .eq("status", "IN_PROGRESS")
@@ -460,7 +785,19 @@ def fail_job(request: FailJobRequest, user=Depends(get_current_user)):
         {"current_job_id": None, "last_seen": datetime.utcnow().isoformat()}
     ).eq("username", request.worker_id).execute()
 
-    return {"status": status, "retry_count": next_retry, "max_retries": max_retries}
+    parent_update = None
+    job_row = job_check.data[0]
+    if (
+        status == "FAILED"
+        and job_row.get("job_kind") == "HPO_TRIAL"
+        and job_row.get("parent_job_id")
+    ):
+        parent_update = _finalize_parent_job(job_row["parent_job_id"])
+
+    response = {"status": status, "retry_count": next_retry, "max_retries": max_retries}
+    if parent_update:
+        response["parent_update"] = parent_update
+    return response
 
 
 # =====================================================
@@ -574,7 +911,7 @@ def dashboard_jobs():
     jobs = (
         supabase.table("jobs")
         .select(
-            "id,researcher_id,status,assigned_to,retry_count,last_error,dataset_size,vram_tag,created_at,last_heartbeat,optuna_study,result_metric,result_summary,result_artifacts,completed_at"
+            "id,researcher_id,status,assigned_to,retry_count,last_error,dataset_size,vram_tag,created_at,last_heartbeat,optuna_study,result_metric,result_summary,result_artifacts,completed_at,job_kind,parent_job_id,hpo_total_trials,hpo_completed_trials,hpo_failed_trials,hpo_direction,result_best_params"
         )
         .order("created_at", desc=True)
         .execute()
@@ -614,7 +951,9 @@ async def job_result(
         raise HTTPException(status_code=403, detail="Job not assigned to this worker")
 
     if job.get("status") not in {"IN_PROGRESS", "COMPLETED"}:
-        raise HTTPException(status_code=400, detail="Job not in a result-eligible state")
+        raise HTTPException(
+            status_code=400, detail="Job not in a result-eligible state"
+        )
 
     artifacts = job.get("result_artifacts") or []
 
@@ -631,14 +970,21 @@ async def job_result(
 
         safe_name = filename.replace("\\", "/").split("/")[-1]
         storage_path = f"{job_id}/{safe_name}"
-        file_options = {"content-type": file.content_type or "application/octet-stream", "x-upsert": "true"}
+        file_options = {
+            "content-type": file.content_type or "application/octet-stream",
+            "x-upsert": "true",
+        }
 
         try:
-            supabase.storage.from_(JOB_RESULTS_BUCKET).upload(storage_path, content, file_options)
+            supabase.storage.from_(JOB_RESULTS_BUCKET).upload(
+                storage_path, content, file_options
+            )
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Storage upload failed: {exc}")
 
-        public_url = supabase.storage.from_(JOB_RESULTS_BUCKET).get_public_url(storage_path)
+        public_url = supabase.storage.from_(JOB_RESULTS_BUCKET).get_public_url(
+            storage_path
+        )
         uploaded.append(
             {
                 "name": safe_name,

@@ -2,11 +2,10 @@ import os
 import shutil
 import time
 import sys
+import json
 
 # Add project root (JanusForge) to Python path
-sys.path.append(
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-)
+sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
 
 from Engine.dataset_handler import download_dataset
 from Engine.heartbeat import spawn_heartbeat_thread
@@ -35,7 +34,9 @@ class JobWatcher:
         now = time.time()
         if now - self.last_presence_push < 10:
             return
-        self.client.worker_presence(participating=True, current_job_id=None, online=True, hw=self.hw)
+        self.client.worker_presence(
+            participating=True, current_job_id=None, online=True, hw=self.hw
+        )
         self.last_presence_push = now
 
     def _run_one_job(self, job):
@@ -43,41 +44,62 @@ class JobWatcher:
         workspace = None
         hb_thread = None
         stop_event = None
-        self._emit(current_job_id=job_id, phase="RUNNING", message=f"Running job {job_id}")
+        self._emit(
+            current_job_id=job_id, phase="RUNNING", message=f"Running job {job_id}"
+        )
 
         try:
             workspace = download_dataset(job_id, job["dataset_url"])
             hb_thread, stop_event = spawn_heartbeat_thread(
                 self.client,
                 job_id,
-                on_heartbeat=lambda: self._emit(last_heartbeat=time.time())
+                on_heartbeat=lambda: self._emit(last_heartbeat=time.time()),
             )
-            self.client.worker_presence(participating=True, current_job_id=job_id, online=True, hw=self.hw)
+            self.client.worker_presence(
+                participating=True, current_job_id=job_id, online=True, hw=self.hw
+            )
 
-            ok, metric, error, artifacts = run_single_trial(
-                job_id=job_id,
-                code=job["code_string"],
-                workspace=workspace
+            ok, metric, error, artifacts, trial_meta = run_single_trial(
+                job=job,
+                workspace=workspace,
             )
 
             if ok:
+                if job.get("job_kind") == "HPO_TRIAL":
+                    summary_payload = {
+                        "mode": "hpo_trial",
+                        "study": trial_meta.get("study_name"),
+                        "trial_number": trial_meta.get("trial_number"),
+                        "trial_params": trial_meta.get("trial_params"),
+                        "metric": metric,
+                    }
+                else:
+                    summary_payload = {
+                        "mode": "single",
+                        "metric": metric,
+                    }
+
                 try:
                     self.client.upload_job_result(
                         job_id=job_id,
                         metric=metric,
-                        summary="Training completed successfully.",
+                        summary=json.dumps(summary_payload),
                         artifact_paths=artifacts,
                     )
                 except Exception as exc:
                     print(f"[WATCHER {self.worker_name}] Result upload failed: {exc}")
                 self.client.complete_job(job_id)
-                self._emit(phase="COMPLETED", last_metric=metric, message=f"Completed {job_id}")
-                print(f"[WATCHER {self.worker_name}] Job {job_id} complete, METRIC={metric}")
+                self._emit(
+                    phase="COMPLETED", last_metric=metric, message=f"Completed {job_id}"
+                )
+                print(
+                    f"[WATCHER {self.worker_name}] Job {job_id} complete, METRIC={metric}"
+                )
             else:
                 fail = self.client.fail_job(job_id, error)
                 self._emit(
                     phase="FAILED",
-                    message=f"Failed {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}"
+                    message=f"Failed {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}",
                 )
                 print(
                     f"[WATCHER {self.worker_name}] Job {job_id} failed -> "
@@ -88,7 +110,7 @@ class JobWatcher:
             fail = self.client.fail_job(job_id, str(e))
             self._emit(
                 phase="ERROR",
-                message=f"Error {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}"
+                message=f"Error {job_id}: {fail['status']} retry={fail['retry_count']}/{fail['max_retries']}",
             )
             print(
                 f"[WATCHER {self.worker_name}] Job {job_id} error -> "
@@ -100,7 +122,9 @@ class JobWatcher:
             if hb_thread:
                 hb_thread.join(timeout=2)
             self._cleanup_workspace(workspace)
-            self.client.worker_presence(participating=True, current_job_id=None, online=True, hw=self.hw)
+            self.client.worker_presence(
+                participating=True, current_job_id=None, online=True, hw=self.hw
+            )
             self._emit(current_job_id=None, phase="IDLE", message="Idle")
 
     def watch(self):

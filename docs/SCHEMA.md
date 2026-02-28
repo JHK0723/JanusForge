@@ -25,13 +25,23 @@ Key fields used by runtime:
 - `dataset_url`
 - `dataset_size`
 - `vram_tag` (`LOW`/`HIGH`)
+- `job_kind` (`SINGLE`/`HPO_PARENT`/`HPO_TRIAL`)
+- `parent_job_id` (child -> parent linkage for distributed HPO)
 - `optuna_study`
+- `hpo_total_trials`
+- `hpo_completed_trials`
+- `hpo_failed_trials`
+- `hpo_direction`
 - `status` (`PENDING`/`IN_PROGRESS`/`COMPLETED`/`FAILED`)
 - `assigned_to`
 - `last_heartbeat`
 - `retry_count`
 - `last_error`
 - `created_at`
+- `result_metric`
+- `result_best_params`
+- `result_summary`
+- `result_artifacts`
 
 ## Auth Tables
 
