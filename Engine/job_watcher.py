@@ -3,6 +3,7 @@ import shutil
 import time
 import sys
 import json
+import logging
 
 # Add project root (JanusForge) to Python path
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), "../../")))
@@ -20,6 +21,7 @@ class JobWatcher:
         self.stop_event = stop_event
         self.state_callback = state_callback
         self.last_presence_push = 0.0
+        self.logger = logging.getLogger("job_watcher")
 
     def _emit(self, **state):
         if self.state_callback:
@@ -107,6 +109,7 @@ class JobWatcher:
                 )
 
         except Exception as e:
+            self.logger.exception("Watcher error for job %s", job_id)
             fail = self.client.fail_job(job_id, str(e))
             self._emit(
                 phase="ERROR",
@@ -146,6 +149,7 @@ class JobWatcher:
                 self._run_one_job(job)
 
             except Exception as e:
+                self.logger.exception("Polling error")
                 self._emit(phase="ERROR", message=f"Polling error: {e}")
                 print(f"[WATCHER {self.worker_name}] Polling error: {e}")
                 if self.stop_event:
