@@ -1,0 +1,20 @@
+# Person A: @JHK0723 (platform). Person B: @Sulaimanibrahim06 (runtime and product).
+# The last matching pattern wins.
+
+*                           @JHK0723 @Sulaimanibrahim06
+/Backend/                   @JHK0723
+/Backend/search/            @Sulaimanibrahim06
+/supabase/migrations/       @JHK0723
+/infra/                     @JHK0723
+/.github/                   @JHK0723
+/docker-compose*.yml        @JHK0723
+/simulator/                 @JHK0723
+/tests/load/                @JHK0723
+/Engine/                    @Sulaimanibrahim06
+/web/                       @Sulaimanibrahim06
+/sandbox/                   @Sulaimanibrahim06
+/docs/api/                  @JHK0723 @Sulaimanibrahim06
+/CLAUDE.md                  @JHK0723 @Sulaimanibrahim06
+/.claude/                   @JHK0723 @Sulaimanibrahim06
+/docs/Contract.md           @JHK0723 @Sulaimanibrahim06
+/docs/PLAN.md               @JHK0723 @Sulaimanibrahim06
