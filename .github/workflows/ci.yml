@@ -1,0 +1,120 @@
+# A4: checks on every pull request and every push to main.
+# Each job mirrors a command in CLAUDE.md, so a red check can be reproduced locally.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  checks:
+    name: lint, types, unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag upstream
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - name: Install
+        run: uv sync --frozen
+      - name: Lint
+        run: uv run ruff check .
+      - name: Format
+        run: uv run ruff format --check .
+      - name: Types
+        run: uv run mypy
+      - name: Unit tests
+        run: uv run pytest tests/unit Engine/tests/test_config.py
+      - name: OpenAPI spec is up to date
+        run: uv run python -m Backend.tools.export_openapi --check
+
+  database:
+    name: migrations and integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          # Throwaway service reachable only from this job: no password at all.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      PGHOST: localhost
+      PGUSER: postgres
+      TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag upstream
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          enable-cache: true
+      - name: Install
+        run: uv sync --frozen
+      - name: Migrations apply to an empty database
+        run: |
+          createdb janus_ci
+          for f in $(ls supabase/migrations/*.sql | sort); do
+            echo "applying $f"
+            psql -d janus_ci -v ON_ERROR_STOP=1 -q -f "$f"
+          done
+      - name: Integration tests
+        run: uv run pytest tests/integration
+
+  web:
+    name: web app
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # web/ arrives with B3; until then every step is skipped and the job passes.
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        if: hashFiles('web/package-lock.json') != ''
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Lint, types, tests, build
+        if: hashFiles('web/package-lock.json') != ''
+        working-directory: web
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test -- --run
+          npm run build
+
+  image:
+    name: backend image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build (no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.backend
+          push: false
+          tags: janusforge-backend:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
