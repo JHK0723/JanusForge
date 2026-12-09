@@ -13,9 +13,14 @@
 -- ---------------------------------------------------------------------------
 
 create table teams (
-    id          uuid primary key default gen_random_uuid(),
-    name        text not null check (length(name) between 1 and 100),
-    created_at  timestamptz not null default now()
+    id                          uuid primary key default gen_random_uuid(),
+    name                        text not null check (length(name) between 1 and 100),
+    -- sha256 of the team's current enrolment token, used only by
+    -- POST /v1/workers/register (Contract.md section 6). Rotating it stops new
+    -- registrations; workers already registered keep their own tokens.
+    enrolment_token_hash        text unique,
+    enrolment_token_rotated_at  timestamptz,
+    created_at                  timestamptz not null default now()
 );
 
 -- user_id is the Supabase auth user id. No foreign key to auth.users so the
@@ -121,7 +126,11 @@ create table trials (
     min_vram_gb       numeric(10, 2) not null default 0,
     min_ram_gb        numeric(10, 2) not null default 0,
     requires_gpu      boolean not null default false,
-    worker_id         uuid references workers (id) on delete set null,
+    -- NO ACTION (checked at the end of the statement): a worker with trial
+    -- history cannot be deleted on its own, so a RUNNING trial never loses its
+    -- worker. Retire workers with workers.revoked_at instead. Deleting a whole
+    -- team still cascades to both tables in one statement.
+    worker_id         uuid references workers (id) on delete no action,
     lease_expires_at  timestamptz,
     queued_at         timestamptz not null default now(),
     started_at        timestamptz,
@@ -133,13 +142,14 @@ create table trials (
     gpu_seconds       numeric(14, 3) not null default 0 check (gpu_seconds >= 0),
     artifacts         jsonb not null default '[]'::jsonb,
     created_at        timestamptz not null default now(),
-    check (status <> 'RUNNING' or (worker_id is not null and lease_expires_at is not null)),
+    check (status <> 'RUNNING'
+           or (worker_id is not null and lease_expires_at is not null and attempt >= 1)),
     check (status = 'RUNNING' or lease_expires_at is null),
     check (attempt <= max_attempts)
 );
 
--- Claim: oldest queued trial first (A7).
-create index trials_queued_idx on trials (queued_at, id) where status = 'QUEUED';
+-- Claim: a worker takes the oldest queued trial of its own team (A7).
+create index trials_queued_idx on trials (team_id, queued_at, id) where status = 'QUEUED';
 -- Reaper: running trials by lease expiry (A9).
 create index trials_lease_idx on trials (lease_expires_at) where status = 'RUNNING';
 create index trials_study_idx on trials (study_id, created_at);

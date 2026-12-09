@@ -61,7 +61,6 @@ ignore = [
 "tests/**" = ["S105", "S106", "S108"]  # fake tokens and paths in tests are not secrets
 "Engine/tests/**" = ["S105", "S106", "S108"]
 "Backend/mock/**" = ["S105"]
-"Backend/search/**" = ["S311"]  # search needs seeded, not cryptographic, randomness
 
 # ---------------------------------------------------------------------------
 # mypy: strict on new code. Add packages here as they are written.

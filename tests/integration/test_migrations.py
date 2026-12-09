@@ -260,3 +260,61 @@ def test_reproduction_cannot_point_at_itself(db: psycopg.Connection) -> None:
             "values (%s, %s, %s, %s, '{}')",
             (team, trial, trial, uuid.uuid4()),
         )
+
+
+# --- review follow-ups (PR #7) ---------------------------------------------------------
+
+
+def _run(db: psycopg.Connection, trial: uuid.UUID, worker: uuid.UUID, attempt: int) -> None:
+    db.execute(
+        "update trials set status = 'RUNNING', attempt = %s, worker_id = %s, "
+        "lease_expires_at = now() + interval '60 seconds' where id = %s",
+        (attempt, worker, trial),
+    )
+
+
+def test_running_trial_needs_attempt_of_at_least_one(db: psycopg.Connection) -> None:
+    team = make_team(db)
+    trial = make_trial(db, team, make_study(db, team))
+    worker = make_worker(db, team)
+    with pytest.raises(errors.CheckViolation):
+        _run(db, trial, worker, attempt=0)
+
+
+def test_worker_with_trials_cannot_be_deleted(db: psycopg.Connection) -> None:
+    team = make_team(db)
+    trial = make_trial(db, team, make_study(db, team))
+    worker = make_worker(db, team)
+    _run(db, trial, worker, attempt=1)
+    with pytest.raises(errors.ForeignKeyViolation):
+        db.execute("delete from workers where id = %s", (worker,))
+
+
+def test_worker_without_trials_can_be_deleted(db: psycopg.Connection) -> None:
+    team = make_team(db)
+    worker = make_worker(db, team)
+    db.execute("delete from workers where id = %s", (worker,))
+    assert _one(db, "select count(*) from workers where id = %s", worker) == 0
+
+
+def test_deleting_a_team_removes_its_running_trials_and_workers(db: psycopg.Connection) -> None:
+    team = make_team(db)
+    trial = make_trial(db, team, make_study(db, team))
+    worker = make_worker(db, team)
+    _run(db, trial, worker, attempt=1)
+    db.execute("delete from teams where id = %s", (team,))
+    assert _one(db, "select count(*) from trials where id = %s", trial) == 0
+    assert _one(db, "select count(*) from workers where id = %s", worker) == 0
+
+
+def test_enrolment_token_hash_is_unique_across_teams(db: psycopg.Connection) -> None:
+    token_hash = uuid.uuid4().hex
+    db.execute("insert into teams (name, enrolment_token_hash) values ('a', %s)", (token_hash,))
+    with pytest.raises(errors.UniqueViolation):
+        db.execute("insert into teams (name, enrolment_token_hash) values ('b', %s)", (token_hash,))
+
+
+def test_claim_index_leads_with_team_id(db: psycopg.Connection) -> None:
+    indexdef = _one(db, "select indexdef from pg_indexes where indexname = 'trials_queued_idx'")
+    assert "(team_id, queued_at, id)" in indexdef
+    assert "QUEUED" in indexdef
