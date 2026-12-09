@@ -187,7 +187,9 @@ class JobWatcher:
 
         while not (self.stop_event and self.stop_event.is_set()):
             try:
-                job = self.client.get_job(self.hw["vram_gb"])
+                gpus = self.hw.get("gpus") or []
+                max_vram_gb = max((g.get("vram_gb", 0) for g in gpus), default=0)
+                job = self.client.get_job(max_vram_gb)
                 if not job:
                     self._refresh_idle_presence()
                     self._emit(phase="IDLE", message="Polling for jobs")

@@ -59,12 +59,14 @@ class BackendClient:
         return {}
 
     def register_worker(self, hw):
+        gpus = hw.get("gpus") or []
+        max_vram_gb = max((g.get("vram_gb", 0) for g in gpus), default=0)
         payload = {
             "worker_id": self.worker_id,
-            "cpu_cores": hw["cpu_count"],
+            "cpu_cores": hw["cpu_cores"],
             "ram_gb": int(hw["ram_gb"]),
-            "gpu_available": bool(hw["gpu_available"]),
-            "vram_gb": int(hw.get("vram_gb", 0)),
+            "gpu_available": bool(gpus),
+            "vram_gb": int(max_vram_gb),
         }
         return self._request("post", "/register_worker", json=payload)
 
@@ -147,10 +149,12 @@ class BackendClient:
         }
 
         if hw:
-            payload["cpu_cores"] = hw.get("cpu_count")
+            gpus = hw.get("gpus") or []
+            max_vram_gb = max((g.get("vram_gb", 0) for g in gpus), default=0)
+            payload["cpu_cores"] = hw.get("cpu_cores")
             payload["ram_gb"] = int(hw.get("ram_gb", 0))
-            payload["gpu_available"] = bool(hw.get("gpu_available", False))
-            payload["vram_gb"] = int(hw.get("vram_gb", 0))
+            payload["gpu_available"] = bool(gpus)
+            payload["vram_gb"] = int(max_vram_gb)
 
         return self._request(
             "post",
