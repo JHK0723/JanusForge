@@ -58,9 +58,7 @@ def load_settings() -> WorkerSettings:
     enrolment_token = os.getenv("JANUS_ENROLMENT_TOKEN") or None
     worker_token = os.getenv("JANUS_WORKER_TOKEN") or None
     workspace_dir = Path(os.getenv("JANUS_WORKSPACE_DIR", "./workspace"))
-    max_slots = _parse_positive_int(
-        os.getenv("JANUS_MAX_SLOTS"), default=1, name="JANUS_MAX_SLOTS"
-    )
+    max_slots = _parse_positive_int(os.getenv("JANUS_MAX_SLOTS"), default=1, name="JANUS_MAX_SLOTS")
 
     return WorkerSettings(
         api_url=api_url,

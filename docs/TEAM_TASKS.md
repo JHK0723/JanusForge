@@ -120,7 +120,7 @@ Mission: the worker never trusts submitted code with the host, and the product i
 
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
-| B1 | Worker config and cleanup | One settings module with the names in `Contract.md` section 12; all use of `SUPABASE_URI` and database clients removed from `Engine/`; the duplicate `Engine/__init__.py` content and unused modules (`execution_pool.py`, `job_manager.py`) removed once nothing imports them | `worker-engineer` | none | todo |
+| B1 | Worker config and cleanup | One settings module with the names in `Contract.md` section 12; all use of `SUPABASE_URI` and database clients removed from `Engine/`; the duplicate `Engine/__init__.py` content and unused modules (`execution_pool.py`, `job_manager.py`) removed once nothing imports them | `worker-engineer` | none | done |
 | B2 | Worker against the mock | The worker registers, claims, heartbeats and reports against A1's mock; unit tests cover the protocol including `stale_attempt` handling | `worker-engineer` | A1 | todo |
 | B3 | Web app shell | `web/` with Vite, React, TypeScript (strict), Tailwind, router, TanStack Query; Supabase sign-in; client generated from `docs/api/openapi.json`; empty study list at phone and desktop width; Vitest runs in CI | `frontend-engineer` | A1 | todo |
 
@@ -130,8 +130,8 @@ Mission: the worker never trusts submitted code with the host, and the product i
 
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
-| B4 | SearchStrategy interface and random strategy | `Backend/search/` has the types and protocol from `Contract.md` section 9 and a seeded random strategy; tests show determinism and that proposals stay inside the search space | `search-engineer` | none | todo |
-| B5 | Hardware detection and slots | All GPUs, RAM and CPU detected without importing torch; slots computed from the hardware and `JANUS_MAX_SLOTS`; unit tests with fake hardware | `worker-engineer` | B1 | todo |
+| B4 | SearchStrategy interface and random strategy | `Backend/search/` has the types and protocol from `Contract.md` section 9 and a seeded random strategy; tests show determinism and that proposals stay inside the search space | `search-engineer` | none | done |
+| B5 | Hardware detection and slots | All GPUs, RAM and CPU detected without importing torch; slots computed from the hardware and `JANUS_MAX_SLOTS`; unit tests with fake hardware | `worker-engineer` | B1 | done |
 | B6 | Long polling and lease handling | Worker long-polls with jittered backoff; stops and discards a trial on `stale_attempt` or `lease_lost`; heartbeats while running | `worker-engineer` | A8 | todo |
 | B7 | Submit and list in the web app | A researcher can submit a study and see the study list and detail from the web app (polling for now) | `frontend-engineer` | A12 | todo |
 
