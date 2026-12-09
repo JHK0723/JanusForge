@@ -1,0 +1,1060 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "JanusForge API",
+    "description": "JanusForge control plane API. Contract: docs/Contract.md.",
+    "version": "1.0.0"
+  },
+  "paths": {
+    "/v1/workers/register": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Register a worker with a team enrolment token",
+        "operationId": "register_worker_v1_workers_register_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RegisterRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RegisterResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/workers/heartbeat": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Report that the worker is alive and how many slots are free",
+        "operationId": "worker_heartbeat_v1_workers_heartbeat_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkerHeartbeatRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/v1/trials/claim": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Claim the next trial that fits, long-polling up to `wait` seconds",
+        "operationId": "claim_trial_v1_trials_claim_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "wait",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 60,
+              "minimum": 0,
+              "default": 0,
+              "title": "Wait"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialAssignment"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "Nothing fits before `wait` expires"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/v1/trials/{trial_id}/heartbeat": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Extend the lease of a running trial",
+        "operationId": "trial_heartbeat_v1_trials__trial_id__heartbeat_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "trial_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trial Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrialHeartbeatRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrialHeartbeatResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/v1/trials/{trial_id}/upload-url": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Get a short-lived signed URL to upload one artifact",
+        "operationId": "upload_url_v1_trials__trial_id__upload_url_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "trial_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trial Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadUrlRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadUrlResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    },
+    "/v1/trials/{trial_id}/result": {
+      "post": {
+        "tags": [
+          "worker"
+        ],
+        "summary": "Report the outcome of a trial attempt",
+        "operationId": "trial_result_v1_trials__trial_id__result_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "trial_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Trial Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResultRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Unprocessable Content"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Bundle": {
+        "properties": {
+          "code_sha256": {
+            "type": "string",
+            "title": "Code Sha256"
+          },
+          "image_digest": {
+            "type": "string",
+            "title": "Image Digest"
+          },
+          "dataset_sha256": {
+            "type": "string",
+            "title": "Dataset Sha256"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "python_version": {
+            "type": "string",
+            "title": "Python Version"
+          },
+          "libraries": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Libraries"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/BundleHardware"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Finished At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code_sha256",
+          "image_digest",
+          "dataset_sha256",
+          "seed",
+          "params",
+          "python_version",
+          "libraries",
+          "hardware",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "Bundle",
+        "description": "Reproducibility bundle (Contract.md section 10)."
+      },
+      "BundleHardware": {
+        "properties": {
+          "cpu_cores": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Cpu Cores"
+          },
+          "ram_gb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Ram Gb"
+          },
+          "gpu": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu_cores",
+          "ram_gb"
+        ],
+        "title": "BundleHardware"
+      },
+      "ClaimRequest": {
+        "properties": {
+          "slots_free": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Slots Free"
+          }
+        },
+        "type": "object",
+        "required": [
+          "slots_free"
+        ],
+        "title": "ClaimRequest"
+      },
+      "CodeRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "storage",
+            "title": "Kind"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "path"
+        ],
+        "title": "CodeRef"
+      },
+      "DatasetRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "url",
+            "title": "Kind"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "url"
+        ],
+        "title": "DatasetRef"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "unauthorized",
+              "forbidden",
+              "not_found",
+              "validation_error",
+              "stale_attempt",
+              "lease_lost",
+              "cap_reached",
+              "rate_limited",
+              "internal"
+            ],
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "request_id": {
+            "type": "string",
+            "title": "Request Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message",
+          "request_id"
+        ],
+        "title": "ErrorBody"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse"
+      },
+      "Gpu": {
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Index"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "vram_gb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Vram Gb"
+          }
+        },
+        "type": "object",
+        "required": [
+          "index",
+          "name",
+          "vram_gb"
+        ],
+        "title": "Gpu"
+      },
+      "Hardware": {
+        "properties": {
+          "cpu_cores": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Cpu Cores"
+          },
+          "ram_gb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Ram Gb"
+          },
+          "gpus": {
+            "items": {
+              "$ref": "#/components/schemas/Gpu"
+            },
+            "type": "array",
+            "title": "Gpus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpu_cores",
+          "ram_gb"
+        ],
+        "title": "Hardware"
+      },
+      "Limits": {
+        "properties": {
+          "cpus": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Cpus"
+          },
+          "memory_gb": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Memory Gb"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Timeout S"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cpus",
+          "memory_gb",
+          "timeout_s"
+        ],
+        "title": "Limits"
+      },
+      "RegisterRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "hardware": {
+            "$ref": "#/components/schemas/Hardware"
+          },
+          "slots": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Slots"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Labels"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "hardware",
+          "slots"
+        ],
+        "title": "RegisterRequest"
+      },
+      "RegisterResponse": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Worker Id"
+          },
+          "worker_token": {
+            "type": "string",
+            "title": "Worker Token"
+          }
+        },
+        "type": "object",
+        "required": [
+          "worker_id",
+          "worker_token"
+        ],
+        "title": "RegisterResponse"
+      },
+      "Requirements": {
+        "properties": {
+          "min_vram_gb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Vram Gb",
+            "default": 0
+          },
+          "min_ram_gb": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Ram Gb",
+            "default": 0
+          },
+          "requires_gpu": {
+            "type": "boolean",
+            "title": "Requires Gpu",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "Requirements"
+      },
+      "ResultRequest": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Attempt"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "SUCCEEDED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "metric": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Metric"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 10000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "bundle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Bundle"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Required when status is SUCCEEDED."
+          },
+          "gpu_seconds": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Gpu Seconds"
+          },
+          "artifacts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Artifacts",
+            "description": "Storage paths returned by upload-url."
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt",
+          "status",
+          "gpu_seconds"
+        ],
+        "title": "ResultRequest"
+      },
+      "TrialAssignment": {
+        "properties": {
+          "trial_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Trial Id"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Attempt",
+            "description": "Fencing token: send it on every call about this trial."
+          },
+          "lease_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Lease Expires At"
+          },
+          "study_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Study Id"
+          },
+          "params": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Params"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "code_ref": {
+            "$ref": "#/components/schemas/CodeRef"
+          },
+          "dataset_ref": {
+            "$ref": "#/components/schemas/DatasetRef"
+          },
+          "requirements": {
+            "$ref": "#/components/schemas/Requirements"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trial_id",
+          "attempt",
+          "lease_expires_at",
+          "study_id",
+          "params",
+          "seed",
+          "code_ref",
+          "dataset_ref",
+          "requirements",
+          "image",
+          "limits"
+        ],
+        "title": "TrialAssignment",
+        "description": "Response of a successful claim."
+      },
+      "TrialHeartbeatRequest": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Attempt"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt"
+        ],
+        "title": "TrialHeartbeatRequest"
+      },
+      "TrialHeartbeatResponse": {
+        "properties": {
+          "lease_expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Lease Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "lease_expires_at"
+        ],
+        "title": "TrialHeartbeatResponse"
+      },
+      "UploadUrlRequest": {
+        "properties": {
+          "attempt": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Attempt"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._-]+$",
+            "title": "Name",
+            "description": "Plain file name, no directories."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "maximum": 52428800.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Size Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "attempt",
+          "name",
+          "size_bytes"
+        ],
+        "title": "UploadUrlRequest"
+      },
+      "UploadUrlResponse": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url",
+          "path",
+          "expires_at"
+        ],
+        "title": "UploadUrlResponse"
+      },
+      "WorkerHeartbeatRequest": {
+        "properties": {
+          "worker_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Worker Id"
+          },
+          "slots_free": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Slots Free"
+          },
+          "hardware": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Hardware"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "worker_id",
+          "slots_free"
+        ],
+        "title": "WorkerHeartbeatRequest"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "type": "http",
+        "description": "Enrolment token for register, worker token otherwise",
+        "scheme": "bearer"
+      }
+    }
+  }
+}
