@@ -1,0 +1,79 @@
+[project]
+name = "janusforge"
+version = "0.1.0"
+description = "Pool a small team's own machines into one queue for reproducible, budgeted ML experiments."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "pydantic>=2.7",
+    "uvicorn>=0.30",
+    "requests>=2.31",
+    "psutil>=5.9",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27",
+    "mypy>=1.11",
+    "pytest>=8.2",
+    "ruff>=0.6",
+    "types-requests",
+    "types-psutil",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------------------
+# Ruff. The legacy demo code below is excluded until it is replaced
+# (Backend/main.py by A8, Frontend/ by B14, Engine leftovers by B2-B9).
+# Remove an entry when its file is rewritten or deleted; never add new code here.
+# ---------------------------------------------------------------------------
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+include = ["*.py", "*.pyi"]  # never touch Markdown or notebooks
+extend-exclude = [
+    "Frontend",
+    "scripts",
+    "workspace",
+    "Backend/main.py",
+    "Backend/auth.py",
+    "Backend/config.py",
+    "Backend/database.py",
+    "Backend/tests",
+    "Engine/tests/test_dataset.py",
+    "Engine/tests/test_execution.py",
+    "Engine/tests/test_hardware.py",
+    "Engine/tests/test_worker.py",
+]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "S", "SIM", "RUF"]
+ignore = [
+    "S101",  # assert is fine in tests and for type narrowing
+    "N999",  # top-level folders are named Backend and Engine
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S105", "S106", "S108"]  # fake tokens and paths in tests are not secrets
+"Engine/tests/**" = ["S105", "S106", "S108"]
+"Backend/mock/**" = ["S105"]
+
+# ---------------------------------------------------------------------------
+# mypy: strict on new code. Add packages here as they are written.
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+explicit_package_bases = true
+files = ["Backend/api", "Backend/mock", "Backend/tools", "tests"]
+
+# ---------------------------------------------------------------------------
+# pytest: tests/unit runs without services; tests/integration needs Postgres.
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests", "Engine/tests/test_config.py"]
+pythonpath = ["."]
+addopts = "-ra --strict-markers"
