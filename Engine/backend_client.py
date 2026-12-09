@@ -1,18 +1,15 @@
 import os
 import requests
-from supabase import create_client
-from dotenv import load_dotenv
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
-load_dotenv()
+from Engine.config import WorkerSettings, load_settings
 
 
 class BackendClient:
-    def __init__(self):
-        self.backend_url = os.getenv(
-            "BACKEND_URL", "https://janusforge.zapdos.me"
-        ).rstrip("/")
+    def __init__(self, settings: WorkerSettings | None = None):
+        self.settings = settings or load_settings()
+        self.backend_url = self.settings.api_url
         self.connect_timeout = float(os.getenv("BACKEND_CONNECT_TIMEOUT", "10"))
         self.read_timeout = float(os.getenv("BACKEND_READ_TIMEOUT", "45"))
         self.timeout = (self.connect_timeout, self.read_timeout)
@@ -32,35 +29,12 @@ class BackendClient:
         self.session.mount("https://", adapter)
         self.session.mount("http://", adapter)
 
-        supabase_url = os.getenv("SUPABASE_URL")
-        supabase_anon_key = os.getenv("SUPABASE_ANON_KEY")
-
-        if not supabase_url or not supabase_anon_key:
-            raise ValueError("SUPABASE_URL and SUPABASE_ANON_KEY are required")
-
-        self.worker_email = os.getenv("WORKER_EMAIL")
-        self.worker_password = os.getenv("WORKER_PASSWORD")
-
-        if not self.worker_email or not self.worker_password:
-            raise ValueError("WORKER_EMAIL and WORKER_PASSWORD are required")
-
-        self.supabase = create_client(supabase_url, supabase_anon_key)
-        self.token = None
+        self.token = self.settings.worker_token
         self.worker_id = None
 
     def login_worker(self):
-        response = self.supabase.auth.sign_in_with_password(
-            {
-                "email": self.worker_email,
-                "password": self.worker_password,
-            }
-        )
-
-        if not response or not response.session or not response.user:
-            raise RuntimeError("Worker Supabase login failed")
-
-        self.token = response.session.access_token
-        self.worker_id = response.user.id
+        if not self.token:
+            raise RuntimeError("JANUS_WORKER_TOKEN is not configured")
         return self.worker_id
 
     def _headers(self):
