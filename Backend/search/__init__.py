@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from Backend.search.random import RandomStrategy
+from Backend.search.random_search import RandomStrategy
 from Backend.search.types import SearchStrategy, StudyView, TrialSpec, TrialView
+from Backend.search.validation import validate_search_space
 
 
 def create_strategy(strategy_type: str) -> SearchStrategy:
@@ -22,4 +23,5 @@ __all__ = [
     "TrialSpec",
     "TrialView",
     "create_strategy",
+    "validate_search_space",
 ]

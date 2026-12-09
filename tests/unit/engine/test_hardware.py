@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from typing import Any
 
 import pytest
 
@@ -20,24 +21,26 @@ def _fake_completed(stdout: str, returncode: int = 0) -> subprocess.CompletedPro
     )
 
 
-def test_detect_hardware_does_not_import_torch() -> None:
-    sys.modules.pop("torch", None)
-    hw = detect_hardware(
-        run_cmd=lambda *args, **kwargs: _fake_completed(""),
-        cpu_count_fn=lambda: 8,
-        total_memory_fn=lambda: 16 * 1024**3,
+def test_detect_hardware_does_not_import_torch_in_fresh_process() -> None:
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys, Engine.hardware as h; "
+                "h.detect_hardware(); "
+                "assert 'torch' not in sys.modules"
+            ),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
     )
-
-    assert "torch" not in sys.modules
-    assert hw == {"cpu_cores": 8, "ram_gb": 16.0, "gpus": []}
+    assert proc.returncode == 0, proc.stderr
 
 
 def test_detect_gpus_parses_all_gpus_and_sorts_by_index() -> None:
-    stdout = (
-        "1, NVIDIA RTX A6000, 49140\n"
-        "0, NVIDIA GeForce RTX 4090, 24576\n"
-        "2, Tesla T4, 16384\n"
-    )
+    stdout = "1, NVIDIA RTX A6000, 49140\n0, NVIDIA GeForce RTX 4090, 24576\n2, Tesla T4, 16384\n"
     gpus = detect_gpus(run_cmd=lambda *args, **kwargs: _fake_completed(stdout))
 
     assert gpus == [
@@ -47,22 +50,39 @@ def test_detect_gpus_parses_all_gpus_and_sorts_by_index() -> None:
     ]
 
 
-def test_detect_gpus_handles_malformed_and_missing_nvidia_smi() -> None:
+def test_detect_gpus_respects_cuda_visible_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    stdout = "0, NVIDIA GeForce RTX 4090, 24576\n1, NVIDIA RTX A6000, 49140\n2, Tesla T4, 16384\n"
+    runner = lambda *args, **kwargs: _fake_completed(stdout)  # noqa: E731
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "2,0")
+    assert [g["index"] for g in detect_gpus(run_cmd=runner)] == [0, 2]
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "1,-1")
+    assert [g["index"] for g in detect_gpus(run_cmd=runner)] == [1]
+
+    for disabled in ("", "-1", "none", "NoDevFiles"):
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", disabled)
+        assert detect_gpus(run_cmd=runner) == []
+
+
+def test_detect_gpus_handles_malformed_and_missing_nvidia_smi(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     malformed = "bad line\n0, RTX 3080, [N/A]\n1, RTX 3090, 24576\n"
     assert detect_gpus(run_cmd=lambda *args, **kwargs: _fake_completed(malformed)) == [
         {"index": 1, "name": "RTX 3090", "vram_gb": 24.0}
     ]
 
-    def raise_missing(*args, **kwargs):
+    def raise_missing(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise FileNotFoundError("nvidia-smi not found")
 
     assert detect_gpus(run_cmd=raise_missing) == []
 
-    def raise_timeout(*args, **kwargs):
+    def raise_timeout(*args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
         raise subprocess.TimeoutExpired(cmd="nvidia-smi", timeout=5)
 
     assert detect_gpus(run_cmd=raise_timeout) == []
-
     assert detect_gpus(run_cmd=lambda *args, **kwargs: _fake_completed("", returncode=1)) == []
 
 
@@ -81,8 +101,15 @@ def test_detect_hardware_cpu_and_ram_fallbacks() -> None:
 @pytest.mark.parametrize(
     ("hw", "max_slots", "expected"),
     [
-        # GPU machines: 1 slot per GPU, capped by max_slots
-        ({"cpu_cores": 16, "ram_gb": 32.0, "gpus": [{"index": 0, "name": "RTX", "vram_gb": 8.0}]}, 4, 1),
+        (
+            {
+                "cpu_cores": 16,
+                "ram_gb": 32.0,
+                "gpus": [{"index": 0, "name": "RTX", "vram_gb": 8.0}],
+            },
+            4,
+            1,
+        ),
         (
             {
                 "cpu_cores": 32,
@@ -109,7 +136,16 @@ def test_detect_hardware_cpu_and_ram_fallbacks() -> None:
             2,
             2,
         ),
-        # CPU-only machines: 1 slot per 2 cores & 2 GB RAM, floor 1, capped by max_slots
+        # 4-GPU box constrained by CPU/RAM (4 cores, 8 GB RAM -> 2 compute slots)
+        (
+            {
+                "cpu_cores": 4,
+                "ram_gb": 8.0,
+                "gpus": [{"index": i, "name": "T4", "vram_gb": 16.0} for i in range(4)],
+            },
+            8,
+            2,
+        ),
         ({"cpu_cores": 16, "ram_gb": 16.0, "gpus": []}, 4, 4),
         ({"cpu_cores": 16, "ram_gb": 16.0, "gpus": []}, 1, 1),
         ({"cpu_cores": 16, "ram_gb": 4.0, "gpus": []}, 8, 2),
@@ -117,7 +153,9 @@ def test_detect_hardware_cpu_and_ram_fallbacks() -> None:
         ({"cpu_cores": 1, "ram_gb": 0.5, "gpus": []}, 4, 1),
     ],
 )
-def test_calculate_slots_with_fake_hardware(hw: dict, max_slots: int, expected: int) -> None:
+def test_calculate_slots_with_fake_hardware(
+    hw: dict[str, Any], max_slots: int, expected: int
+) -> None:
     assert calculate_slots(hw, max_slots=max_slots) == expected
 
 
@@ -139,13 +177,13 @@ def test_live_hardware_detection_and_backend_client_smoke(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Smoke test running real host hardware detection and BackendClient wiring."""
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("JANUS_MAX_SLOTS", "2")
     monkeypatch.setenv("JANUS_WORKER_TOKEN", "smoke-token")
 
     hw = detect_hardware()
     slots = calculate_slots(hw)
 
-    assert "torch" not in sys.modules
     assert isinstance(hw["cpu_cores"], int) and hw["cpu_cores"] >= 1
     assert isinstance(hw["ram_gb"], float) and hw["ram_gb"] > 0
     assert isinstance(hw["gpus"], list)
@@ -155,10 +193,10 @@ def test_live_hardware_detection_and_backend_client_smoke(
         assert isinstance(gpu["vram_gb"], float) and gpu["vram_gb"] >= 0
     assert 1 <= slots <= 2
 
-    client = BackendClient()
-    captured = {}
+    client: Any = BackendClient()  # BackendClient gets typed in B2
+    captured: dict[str, Any] = {}
 
-    def fake_request(method, path, **kwargs):
+    def fake_request(method: str, path: str, **kwargs: Any) -> dict[str, bool]:
         captured["method"] = method
         captured["path"] = path
         captured["json"] = kwargs.get("json")

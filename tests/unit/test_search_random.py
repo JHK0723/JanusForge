@@ -1,6 +1,8 @@
-"""Unit tests for Backend/search types and RandomStrategy (Task B4)."""
+"""Unit tests for Backend/search types, validation, and RandomStrategy (Task B4)."""
 
 from __future__ import annotations
+
+from typing import Any
 
 import pytest
 
@@ -10,6 +12,7 @@ from Backend.search import (
     StudyView,
     TrialView,
     create_strategy,
+    validate_search_space,
 )
 
 
@@ -88,6 +91,36 @@ def test_proposals_stay_within_search_space() -> None:
         assert spec["seed"] >= 0
 
 
+def test_float_step_reaches_upper_bound_without_float_drift() -> None:
+    strategy = RandomStrategy()
+    study = StudyView(
+        study_id="step-grid",
+        direction="maximize",
+        seed=9,
+        search_space={"x": {"type": "float", "low": 0.0, "high": 0.3, "step": 0.1}},
+    )
+
+    values = {spec["params"]["x"] for spec in strategy.propose(study, [], n=200)}
+    assert values == {0.0, 0.1, 0.2, 0.3}
+
+
+def test_int_with_null_step_uses_default_step_one() -> None:
+    strategy = RandomStrategy()
+    study = StudyView(
+        study_id="null-step",
+        direction="maximize",
+        seed=5,
+        search_space={
+            "layers": {"type": "int", "low": 1, "high": 3, "step": None},
+            "log_units": {"type": "int", "low": 2, "high": 16, "log": True, "step": None},
+        },
+    )
+    validate_search_space(study.search_space)
+    proposals = strategy.propose(study, [], n=30)
+    assert all(1 <= spec["params"]["layers"] <= 3 for spec in proposals)
+    assert all(2 <= spec["params"]["log_units"] <= 16 for spec in proposals)
+
+
 def test_propose_zero_returns_empty_and_negative_raises() -> None:
     strategy = RandomStrategy()
     study = _sample_study()
@@ -100,16 +133,25 @@ def test_propose_zero_returns_empty_and_negative_raises() -> None:
 @pytest.mark.parametrize(
     "bad_space",
     [
+        {},
+        {"": {"type": "int", "low": 1, "high": 2}},
         {"x": {"type": "float", "low": 1.0, "high": 0.5}},
         {"x": {"type": "float", "low": 0.0, "high": 1.0, "log": True}},
+        {"x": {"type": "float", "low": 0.0, "high": float("nan")}},
+        {"x": {"type": "float", "low": 0.0, "high": 1.0, "step": 0}},
         {"x": {"type": "int", "low": 0, "high": 10, "log": True}},
+        {"x": {"type": "int", "low": 1, "high": 10, "step": 0}},
+        {"x": {"type": "int", "low": True, "high": 10}},
         {"x": {"type": "categorical", "choices": []}},
+        {"x": {"type": "categorical", "choices": "abc"}},
         {"x": {"type": "unknown"}},
     ],
 )
-def test_invalid_search_space_raises(bad_space: dict) -> None:
+def test_invalid_search_space_raises(bad_space: dict[str, Any]) -> None:
     strategy = RandomStrategy()
-    study = StudyView(study_id="bad", direction="maximize", search_space=bad_space)
+    with pytest.raises(ValueError):
+        validate_search_space(bad_space)
 
+    study = StudyView(study_id="bad", direction="maximize", search_space=bad_space)
     with pytest.raises(ValueError):
         strategy.propose(study, [], n=1)

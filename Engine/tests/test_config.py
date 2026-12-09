@@ -57,9 +57,7 @@ def test_repr_redacts_tokens(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("bad_slots", ["0", "-2", "abc"])
-def test_invalid_max_slots_raises(
-    monkeypatch: pytest.MonkeyPatch, bad_slots: str
-) -> None:
+def test_invalid_max_slots_raises(monkeypatch: pytest.MonkeyPatch, bad_slots: str) -> None:
     monkeypatch.setenv("JANUS_MAX_SLOTS", bad_slots)
 
     with pytest.raises(ValueError, match="JANUS_MAX_SLOTS"):
