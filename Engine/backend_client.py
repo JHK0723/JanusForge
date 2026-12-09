@@ -1,180 +1,297 @@
-import os
+"""HTTP client for the JanusForge v1 Worker API (Contract.md section 6)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Literal
+
 import requests
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
 from Engine.config import WorkerSettings, load_settings
+from Engine.hardware import HardwareInfo
+
+_CONNECT_TIMEOUT_S = 10.0
+_READ_TIMEOUT_S = 75.0
+_HTTP_RETRIES = 3
+
+
+class WorkerApiError(RuntimeError):
+    """Error returned by the JanusForge control plane API."""
+
+    def __init__(
+        self,
+        status_code: int,
+        code: str,
+        message: str,
+        request_id: str | None = None,
+    ) -> None:
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+        self.request_id = request_id
+        detail = f"[{status_code} {code}] {message}"
+        if request_id:
+            detail += f" (request_id={request_id})"
+        super().__init__(detail)
+
+
+class FencingError(WorkerApiError):
+    """Raised when the API rejects a call because the attempt or lease is no longer valid."""
+
+
+class StaleAttemptError(FencingError):
+    """Raised on 409 stale_attempt."""
+
+
+class LeaseLostError(FencingError):
+    """Raised on 409 lease_lost."""
+
+
+class UnauthorizedError(WorkerApiError):
+    """Raised on 401 unauthorized."""
+
+
+class ForbiddenError(WorkerApiError):
+    """Raised on 403 forbidden."""
+
+
+class NotFoundError(WorkerApiError):
+    """Raised on 404 not_found."""
+
+
+class UploadError(RuntimeError):
+    """Raised when uploading an artifact to a signed URL fails."""
+
+
+def _build_session() -> requests.Session:
+    retry = Retry(
+        total=_HTTP_RETRIES,
+        connect=_HTTP_RETRIES,
+        read=_HTTP_RETRIES,
+        backoff_factor=0.5,
+        status_forcelist=[429, 500, 502, 503, 504],
+        allowed_methods=["GET", "POST", "PUT"],
+        raise_on_status=False,
+    )
+    adapter = HTTPAdapter(max_retries=retry)
+    session = requests.Session()
+    session.mount("https://", adapter)
+    session.mount("http://", adapter)
+    return session
+
+
+def _raise_for_error_response(response: requests.Response) -> None:
+    if response.status_code < 400:
+        return
+
+    request_id = response.headers.get("X-Request-ID")
+    code = "http_error"
+    message = response.text or f"HTTP {response.status_code}"
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    if isinstance(payload, dict) and isinstance(payload.get("error"), dict):
+        err = payload["error"]
+        code = str(err.get("code") or code)
+        message = str(err.get("message") or message)
+        request_id = str(err.get("request_id") or request_id or "") or None
+
+    status = response.status_code
+    if status == 409 and code == "stale_attempt":
+        raise StaleAttemptError(status, code, message, request_id)
+    if status == 409 and code == "lease_lost":
+        raise LeaseLostError(status, code, message, request_id)
+    if status == 401:
+        raise UnauthorizedError(status, code, message, request_id)
+    if status == 403:
+        raise ForbiddenError(status, code, message, request_id)
+    if status == 404:
+        raise NotFoundError(status, code, message, request_id)
+    raise WorkerApiError(status, code, message, request_id)
 
 
 class BackendClient:
-    def __init__(self, settings: WorkerSettings | None = None):
+    """Client for /v1/workers/* and /v1/trials/* endpoints."""
+
+    def __init__(
+        self,
+        settings: WorkerSettings | None = None,
+        session: requests.Session | None = None,
+    ) -> None:
         self.settings = settings or load_settings()
-        self.backend_url = self.settings.api_url
-        self.connect_timeout = float(os.getenv("BACKEND_CONNECT_TIMEOUT", "10"))
-        self.read_timeout = float(os.getenv("BACKEND_READ_TIMEOUT", "45"))
-        self.timeout = (self.connect_timeout, self.read_timeout)
+        self.api_url = self.settings.api_url
+        self.timeout = (_CONNECT_TIMEOUT_S, _READ_TIMEOUT_S)
+        self.session = session or _build_session()
+        self.enrolment_token = self.settings.enrolment_token
+        self.worker_token = self.settings.worker_token
+        self.worker_id: str | None = None
 
-        retry_total = int(os.getenv("BACKEND_HTTP_RETRIES", "3"))
-        retry = Retry(
-            total=retry_total,
-            connect=retry_total,
-            read=retry_total,
-            backoff_factor=0.8,
-            status_forcelist=[429, 500, 502, 503, 504],
-            allowed_methods=None,
-            raise_on_status=False,
-        )
-        adapter = HTTPAdapter(max_retries=retry)
-        self.session = requests.Session()
-        self.session.mount("https://", adapter)
-        self.session.mount("http://", adapter)
+    def _bearer_headers(self, token: str | None, env_var: str) -> dict[str, str]:
+        if not token:
+            raise RuntimeError(f"{env_var} is not configured")
+        return {"Authorization": f"Bearer {token}"}
 
-        self.token = self.settings.worker_token
-        self.worker_id = None
-
-    def login_worker(self):
-        if not self.token:
-            raise RuntimeError("JANUS_WORKER_TOKEN is not configured")
-        return self.worker_id
-
-    def _headers(self):
-        if not self.token:
-            raise RuntimeError("Worker not authenticated")
-        return {"Authorization": f"Bearer {self.token}"}
-
-    def _request(self, method, path, *, params=None, json=None, data=None, files=None):
+    def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        token: str | None,
+        env_var: str = "JANUS_WORKER_TOKEN",
+        params: Mapping[str, Any] | None = None,
+        json_body: Mapping[str, Any] | None = None,
+    ) -> requests.Response:
         response = self.session.request(
             method=method.upper(),
-            url=f"{self.backend_url}{path}",
-            headers=self._headers(),
+            url=f"{self.api_url}{path}",
+            headers=self._bearer_headers(token, env_var),
             params=params,
-            json=json,
-            data=data,
-            files=files,
+            json=json_body,
             timeout=self.timeout,
         )
-        response.raise_for_status()
-        if response.content:
-            return response.json()
-        return {}
+        _raise_for_error_response(response)
+        return response
 
-    def register_worker(self, hw):
-        gpus = hw.get("gpus") or []
-        max_vram_gb = max((g.get("vram_gb", 0) for g in gpus), default=0)
-        payload = {
-            "worker_id": self.worker_id,
-            "cpu_cores": hw["cpu_cores"],
-            "ram_gb": int(hw["ram_gb"]),
-            "gpu_available": bool(gpus),
-            "vram_gb": int(max_vram_gb),
-        }
-        return self._request("post", "/register_worker", json=payload)
-
-    def get_job(self, vram_gb):
-        payload = self._request(
-            "get",
-            "/get_job",
-            params={"worker_id": self.worker_id, "vram_gb": int(vram_gb)},
-        )
-        return payload.get("job")
-
-    def heartbeat(self, job_id):
-        return self._request(
-            "post",
-            "/heartbeat",
-            json={"worker_id": self.worker_id, "job_id": job_id},
-        )
-
-    def complete_job(self, job_id):
-        return self._request(
-            "post",
-            "/complete_job",
-            json={"worker_id": self.worker_id, "job_id": job_id},
-        )
-
-    def fail_job(self, job_id, error_message):
-        return self._request(
-            "post",
-            "/fail_job",
-            json={
-                "worker_id": self.worker_id,
-                "job_id": job_id,
-                "error_message": error_message,
+    def register_worker(
+        self,
+        name: str,
+        hardware: HardwareInfo | Mapping[str, Any],
+        slots: int,
+        labels: Mapping[str, str] | None = None,
+    ) -> tuple[str, str]:
+        """POST /v1/workers/register using the team enrolment token."""
+        response = self._request(
+            "POST",
+            "/v1/workers/register",
+            token=self.enrolment_token,
+            env_var="JANUS_ENROLMENT_TOKEN",
+            json_body={
+                "name": name,
+                "hardware": dict(hardware),
+                "slots": slots,
+                "labels": dict(labels or {}),
             },
         )
+        data = response.json()
+        self.worker_id = str(data["worker_id"])
+        self.worker_token = str(data["worker_token"])
+        return self.worker_id, self.worker_token
 
-    def upload_job_result(self, job_id, metric=None, summary=None, artifact_paths=None):
-        files = []
-        handles = []
-
-        artifact_paths = artifact_paths or []
-        for path in artifact_paths:
-            if not path:
-                continue
-            filename = os.path.basename(path)
-            content_type = _guess_content_type(filename)
-            handle = open(path, "rb")
-            handles.append(handle)
-            files.append(("files", (filename, handle, content_type)))
-
-        data = {
-            "job_id": job_id,
+    def worker_heartbeat(
+        self,
+        slots_free: int,
+        hardware: HardwareInfo | Mapping[str, Any] | None = None,
+    ) -> None:
+        """POST /v1/workers/heartbeat."""
+        if not self.worker_id:
+            raise RuntimeError("worker_id is not set; call register_worker first")
+        body: dict[str, Any] = {
             "worker_id": self.worker_id,
+            "slots_free": slots_free,
         }
-        if metric is not None:
-            data["metric"] = str(metric)
-        if summary:
-            data["summary"] = summary
-
-        try:
-            return self._request(
-                "post",
-                "/job_result",
-                data=data,
-                files=files,
-            )
-        finally:
-            for handle in handles:
-                try:
-                    handle.close()
-                except Exception:
-                    pass
-
-    def worker_presence(self, participating, current_job_id=None, online=True, hw=None):
-        payload = {
-            "worker_id": self.worker_id,
-            "participating": bool(participating),
-            "current_job_id": current_job_id,
-            "online": bool(online),
-        }
-
-        if hw:
-            gpus = hw.get("gpus") or []
-            max_vram_gb = max((g.get("vram_gb", 0) for g in gpus), default=0)
-            payload["cpu_cores"] = hw.get("cpu_cores")
-            payload["ram_gb"] = int(hw.get("ram_gb", 0))
-            payload["gpu_available"] = bool(gpus)
-            payload["vram_gb"] = int(max_vram_gb)
-
-        return self._request(
-            "post",
-            "/worker_presence",
-            json=payload,
+        if hardware is not None:
+            body["hardware"] = dict(hardware)
+        self._request(
+            "POST",
+            "/v1/workers/heartbeat",
+            token=self.worker_token,
+            json_body=body,
         )
 
+    def claim_trial(self, slots_free: int, wait: int = 0) -> dict[str, Any] | None:
+        """POST /v1/trials/claim?wait=<seconds>. Returns assignment dict or None on 204."""
+        response = self._request(
+            "POST",
+            "/v1/trials/claim",
+            token=self.worker_token,
+            params={"wait": wait},
+            json_body={"slots_free": slots_free},
+        )
+        if response.status_code == 204 or not response.content:
+            return None
+        data: dict[str, Any] = response.json()
+        return data
 
-def _guess_content_type(filename: str) -> str:
-    name = filename.lower()
-    if name.endswith(".png"):
-        return "image/png"
-    if name.endswith(".jpg") or name.endswith(".jpeg"):
-        return "image/jpeg"
-    if name.endswith(".svg"):
-        return "image/svg+xml"
-    if name.endswith(".gif"):
-        return "image/gif"
-    if name.endswith(".webp"):
-        return "image/webp"
-    if name.endswith(".log") or name.endswith(".txt"):
-        return "text/plain"
-    return "application/octet-stream"
+    def trial_heartbeat(self, trial_id: str, attempt: int) -> str:
+        """POST /v1/trials/{trial_id}/heartbeat. Returns new lease_expires_at."""
+        response = self._request(
+            "POST",
+            f"/v1/trials/{trial_id}/heartbeat",
+            token=self.worker_token,
+            json_body={"attempt": attempt},
+        )
+        return str(response.json()["lease_expires_at"])
+
+    def request_upload_url(
+        self, trial_id: str, attempt: int, name: str, size_bytes: int
+    ) -> dict[str, Any]:
+        """POST /v1/trials/{trial_id}/upload-url."""
+        response = self._request(
+            "POST",
+            f"/v1/trials/{trial_id}/upload-url",
+            token=self.worker_token,
+            json_body={"attempt": attempt, "name": name, "size_bytes": size_bytes},
+        )
+        data: dict[str, Any] = response.json()
+        return data
+
+    def upload_artifact(self, trial_id: str, attempt: int, file_path: Path) -> str:
+        """Request a signed upload URL and PUT file bytes to it. Returns storage path."""
+        size_bytes = file_path.stat().st_size
+        upload_meta = self.request_upload_url(
+            trial_id=trial_id,
+            attempt=attempt,
+            name=file_path.name,
+            size_bytes=size_bytes,
+        )
+        url = str(upload_meta["url"])
+        storage_path = str(upload_meta["path"])
+        try:
+            with file_path.open("rb") as handle:
+                put_response = self.session.put(
+                    url,
+                    data=handle,
+                    headers={"Content-Type": "application/octet-stream"},
+                    timeout=self.timeout,
+                )
+        except requests.RequestException as exc:
+            raise UploadError(f"Failed uploading {file_path.name}: {exc}") from exc
+
+        if put_response.status_code >= 400:
+            raise UploadError(f"Failed uploading {file_path.name}: HTTP {put_response.status_code}")
+        return storage_path
+
+    def report_result(
+        self,
+        trial_id: str,
+        *,
+        attempt: int,
+        status: Literal["SUCCEEDED", "FAILED"],
+        metric: float | None = None,
+        error: str | None = None,
+        bundle: Mapping[str, Any] | None = None,
+        gpu_seconds: float = 0.0,
+        artifacts: list[str] | None = None,
+    ) -> None:
+        """POST /v1/trials/{trial_id}/result."""
+        body: dict[str, Any] = {
+            "attempt": attempt,
+            "status": status,
+            "metric": metric,
+            "error": error,
+            "bundle": dict(bundle) if bundle is not None else None,
+            "gpu_seconds": gpu_seconds,
+            "artifacts": artifacts or [],
+        }
+        self._request(
+            "POST",
+            f"/v1/trials/{trial_id}/result",
+            token=self.worker_token,
+            json_body=body,
+        )

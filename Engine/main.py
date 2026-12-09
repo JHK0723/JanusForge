@@ -1,11 +1,8 @@
-import sys
-import os
+"""Entrypoint script for Engine worker."""
 
-# Add project root (JanusForge) to Python path
-sys.path.append(
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-)
+from __future__ import annotations
+
 from Engine.worker_loop import start_worker
 
-if __name__=="__main__":
+if __name__ == "__main__":
     start_worker()

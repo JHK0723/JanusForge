@@ -1,58 +1,70 @@
+"""Dataset download and safe archive extraction into a trial workspace."""
+
+from __future__ import annotations
+
+import hashlib
 import os
 import zipfile
-import gdown
-from dotenv import load_dotenv
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-load_dotenv()
+import requests
+
+_DOWNLOAD_TIMEOUT_S = (10.0, 60.0)
 
 
-def _is_google_drive_url(url):
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_extract_zip(archive_path: Path, dest_dir: Path) -> None:
+    resolved_dest = dest_dir.resolve()
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        for member in zf.infolist():
+            target = (resolved_dest / member.filename).resolve()
+            if target != resolved_dest and resolved_dest not in target.parents:
+                raise ValueError(f"Unsafe zip entry path: {member.filename!r}")
+        zf.extractall(resolved_dest)
+
+
+def prepare_dataset(
+    dataset_ref: Mapping[str, Any] | None,
+    workspace: Path,
+    *,
+    session: requests.Session | None = None,
+) -> str:
+    """Fetch dataset_ref into workspace and return its SHA-256 hex digest."""
+    if not dataset_ref:
+        return hashlib.sha256(b"").hexdigest()
+
+    kind = dataset_ref.get("kind")
+    if kind != "url":
+        raise ValueError(f"Unsupported dataset_ref kind: {kind!r}")
+
+    url = str(dataset_ref.get("url") or "").strip()
     parsed = urlparse(url)
-    host = (parsed.netloc or "").lower()
-    return parsed.scheme in ("http", "https") and (
-        host == "drive.google.com" or host == "docs.google.com"
-    )
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Invalid dataset URL: {url!r}")
 
-def download_dataset(job_id, url=None):
+    workspace.mkdir(parents=True, exist_ok=True)
+    filename = os.path.basename(parsed.path) or "dataset.bin"
+    dest_path = workspace / filename
 
-    if url is None:
-        url = os.getenv("DATASET_URL")
+    http = session or requests.Session()
+    resp = http.get(url, stream=True, timeout=_DOWNLOAD_TIMEOUT_S)
+    resp.raise_for_status()
+    with dest_path.open("wb") as handle:
+        for chunk in resp.iter_content(chunk_size=65536):
+            if chunk:
+                handle.write(chunk)
 
-    if not url:
-        raise ValueError("Dataset URL missing.")
-
-    if not _is_google_drive_url(url):
-        raise ValueError("Only Google Drive dataset URLs are allowed.")
-
-    folder = f"workspace/job_{job_id}"
-    os.makedirs(folder, exist_ok=True)
-
-    file_path = f"{folder}/dataset"
-
-    print("[DATASET] Downloading dataset...")
-
-    # fuzzy=True allows normal Drive links
-    downloaded_file = gdown.download(
-        url,
-        file_path,
-        quiet=False,
-        fuzzy=True
-    )
-    if not downloaded_file or not os.path.exists(downloaded_file):
-        raise RuntimeError("Dataset download failed.")
-
-    # Detect if zip file
-    if zipfile.is_zipfile(downloaded_file):
-
-        print("[DATASET] ZIP detected. Extracting...")
-
-        with zipfile.ZipFile(downloaded_file, 'r') as z:
-            z.extractall(folder)
-
-        print("[DATASET] Extraction complete.")
-
-    else:
-        print("[DATASET] Not a ZIP file. Using directly.")
-
-    return folder
+    digest = _sha256_file(dest_path)
+    if zipfile.is_zipfile(dest_path):
+        _safe_extract_zip(dest_path, workspace)
+    return digest
