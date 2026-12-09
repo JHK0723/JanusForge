@@ -51,7 +51,7 @@ Mission: the server is correct under concurrency and failure, can be seen into, 
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
 | A1 | Repo scaffolding and mock worker API | `pyproject.toml` with `uv`, Ruff, mypy, pytest layout; a mock server answers every endpoint in `Contract.md` section 6 with fixed data; `docs/api/openapi.json` committed | `devops-engineer`, `api-engineer` | none | done |
-| A2 | Initial migrations | One migration creates `teams`, `members`, `studies`, `trials`, `reproductions`, `workers`, `outbox`, `events`, `usage_ledger` with the unique ledger key; applies cleanly to an empty database in CI | `db-engineer` | A1 | todo |
+| A2 | Initial migrations | One migration creates `teams`, `members`, `studies`, `trials`, `reproductions`, `workers`, `outbox`, `events`, `usage_ledger` with the unique ledger key; applies cleanly to an empty database in CI | `db-engineer` | A1 | done |
 | A3 | Remove the credit system | Credit columns, endpoints and the +15 award are gone from the backend; tests confirm nothing reads a balance | `api-engineer`, `db-engineer` | A2 | todo |
 | A4 | CI pipeline | `ci.yml` runs lint, types, unit tests, migration check and image build on every pull request | `devops-engineer` | A1 | todo |
 | A5 | Shared logger | `Backend/telemetry` provides the JSON logger with the required fields from `Contract.md` section 13; a test checks a sample line | `observability-engineer` | A1 | todo |
