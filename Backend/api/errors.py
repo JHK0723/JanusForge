@@ -98,6 +98,25 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(Exception, handle_unexpected)
 
 
+# Fixed wording, so the generated spec does not depend on the Python version
+# (http.HTTPStatus renamed 422 from "Unprocessable Entity" in Python 3.13).
+_STATUS_DESCRIPTIONS: dict[int, str] = {
+    400: "Bad Request",
+    401: "Unauthorized",
+    403: "Forbidden",
+    404: "Not Found",
+    409: "Conflict",
+    413: "Content Too Large",
+    422: "Unprocessable Content",
+    429: "Too Many Requests",
+    500: "Internal Server Error",
+    503: "Service Unavailable",
+}
+
+
 def error_responses(*status_codes: int) -> dict[int | str, dict[str, object]]:
     """OpenAPI ``responses=`` entry documenting the error envelope."""
-    return {code: {"model": ErrorResponse} for code in status_codes}
+    return {
+        code: {"model": ErrorResponse, "description": _STATUS_DESCRIPTIONS[code]}
+        for code in status_codes
+    }
