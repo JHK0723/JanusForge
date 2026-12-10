@@ -23,6 +23,8 @@ ALLOWED_ARTIFACT_EXTS = frozenset(
 )
 _SANDBOX_UID_GID = "65534:65534"
 MAX_STDOUT_BYTES = 10 * 1024 * 1024  # 10 MiB
+_READ_CHUNK_BYTES = 64 * 1024
+_MAX_LINE_CARRY_BYTES = 4096
 
 
 def _sandbox_user() -> str:
@@ -215,32 +217,41 @@ def run_in_sandbox(
         env=_docker_host_env(),
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
     )
 
     last_metric: list[float | None] = [None]
 
+    def _scan_line(raw: bytes) -> None:
+        match = METRIC_PATTERN.search(raw.decode("utf-8", errors="replace"))
+        if match:
+            with contextlib.suppress(ValueError):
+                last_metric[0] = float(match.group(1))
+
     def _drain_stdout() -> None:
-        if process.stdout is None:
+        # Read fixed-size chunks, never whole lines: a trial that prints without
+        # newlines must not make the worker buffer its output in memory.
+        stream = process.stdout
+        if stream is None:
             return
-        bytes_written = 0
+        written = 0
         truncated = False
-        with stdout_path.open("w", encoding="utf-8") as log_file:
-            for line in process.stdout:
-                match = METRIC_PATTERN.search(line)
-                if match:
-                    with contextlib.suppress(ValueError):
-                        last_metric[0] = float(match.group(1))
+        carry = b""
+        with stdout_path.open("wb") as log_file:
+            while chunk := os.read(stream.fileno(), _READ_CHUNK_BYTES):
                 if not truncated:
-                    encoded_len = len(line.encode("utf-8", errors="replace"))
-                    if bytes_written + encoded_len <= max_stdout_bytes:
-                        log_file.write(line)
-                        bytes_written += encoded_len
-                    else:
-                        log_file.write("\n[log truncated after max size]\n")
+                    room = max_stdout_bytes - written
+                    log_file.write(chunk[:room])
+                    written += min(room, len(chunk))
+                    if len(chunk) > room:
+                        log_file.write(b"\n[log truncated after max size]\n")
                         truncated = True
+                *lines, carry = (carry + chunk).split(b"\n")
+                for line in lines:
+                    _scan_line(line)
+                # Keep only the tail of an unfinished line: enough for a METRIC=.
+                carry = carry[-_MAX_LINE_CARRY_BYTES:]
+            if carry:
+                _scan_line(carry)
 
     reader = threading.Thread(target=_drain_stdout, daemon=True)
     reader.start()

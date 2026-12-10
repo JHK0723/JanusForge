@@ -157,6 +157,36 @@ def test_run_in_sandbox_drains_chatty_output_and_truncates_log(
     assert "[log truncated after max size]" in log_text
 
 
+def test_run_in_sandbox_caps_output_without_newlines(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One 50 MB line must not be buffered whole: the log stays capped, the metric is read."""
+    workdir = tmp_path / "trial"
+    workdir.mkdir()
+    code = (
+        "import sys\n"
+        "for _ in range(50):\n"
+        "    sys.stdout.write('x' * 1_000_000)\n"
+        "sys.stdout.write('METRIC=0.5')\n"
+    )
+    monkeypatch.setattr(
+        "sandbox.runner.build_docker_command",
+        lambda *_a, **_kw: [sys.executable, "-c", code],
+    )
+
+    result = run_in_sandbox(
+        _make_spec(workdir, limits={"cpus": 1.0, "memory_gb": 0.5, "pids": 16, "timeout_s": 30}),
+        max_stdout_bytes=4096,
+    )
+
+    assert result["timed_out"] is False
+    assert result["metric"] == pytest.approx(0.5)
+    log = Path(result["stdout_path"]).read_bytes()
+    assert len(log) <= 4096 + 64
+    assert log.endswith(b"[log truncated after max size]\n")
+
+
 def test_collect_artifacts_skips_symlinks_and_hardlinks(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
