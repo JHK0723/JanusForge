@@ -1,58 +1,112 @@
-import os
+"""Dataset download and safe archive extraction into workspace/data/."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
 import zipfile
-import gdown
-from dotenv import load_dotenv
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
 from urllib.parse import urlparse
 
-load_dotenv()
+import requests
+
+_DOWNLOAD_TIMEOUT_S = (10.0, 60.0)
+DEFAULT_MAX_DATASET_BYTES = 500 * 1024 * 1024
+DEFAULT_MAX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 
 
-def _is_google_drive_url(url):
+def _safe_extract_zip(
+    archive_path: Path,
+    dest_dir: Path,
+    *,
+    max_extract_bytes: int,
+) -> None:
+    resolved_dest = dest_dir.resolve()
+    with zipfile.ZipFile(archive_path, "r") as zf:
+        total_uncompressed = 0
+        for member in zf.infolist():
+            if member.file_size < 0:
+                raise ValueError(f"Invalid zip entry size for {member.filename!r}")
+            total_uncompressed += member.file_size
+            if total_uncompressed > max_extract_bytes:
+                raise ValueError(
+                    f"Dataset archive uncompressed size exceeds limit of {max_extract_bytes} bytes"
+                )
+            target = (resolved_dest / member.filename).resolve()
+            if target != resolved_dest and resolved_dest not in target.parents:
+                raise ValueError(f"Unsafe zip entry path: {member.filename!r}")
+        zf.extractall(resolved_dest)
+
+
+def prepare_dataset(
+    dataset_ref: Mapping[str, Any] | None,
+    workspace: Path,
+    *,
+    session: requests.Session | None = None,
+    max_download_bytes: int = DEFAULT_MAX_DATASET_BYTES,
+    max_extract_bytes: int = DEFAULT_MAX_UNCOMPRESSED_BYTES,
+) -> str:
+    """Fetch dataset_ref into workspace/data/ and return its SHA-256 hex digest."""
+    if max_download_bytes < 1:
+        raise ValueError("max_download_bytes must be >= 1")
+    if max_extract_bytes < 1:
+        raise ValueError("max_extract_bytes must be >= 1")
+
+    data_dir = workspace / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    if not dataset_ref:
+        return hashlib.sha256(b"").hexdigest()
+
+    kind = dataset_ref.get("kind")
+    if kind != "url":
+        raise ValueError(f"Unsupported dataset_ref kind: {kind!r}")
+
+    url = str(dataset_ref.get("url") or "").strip()
     parsed = urlparse(url)
-    host = (parsed.netloc or "").lower()
-    return parsed.scheme in ("http", "https") and (
-        host == "drive.google.com" or host == "docs.google.com"
-    )
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"Invalid dataset URL: {url!r}")
 
-def download_dataset(job_id, url=None):
+    raw_name = Path(parsed.path).name
+    filename = raw_name if raw_name not in {"", ".", ".."} else "dataset.bin"
+    dest_path = data_dir / filename
 
-    if url is None:
-        url = os.getenv("DATASET_URL")
+    http = session or requests.Session()
+    resp = http.get(url, stream=True, timeout=_DOWNLOAD_TIMEOUT_S)
+    resp.raise_for_status()
 
-    if not url:
-        raise ValueError("Dataset URL missing.")
+    content_length = getattr(resp, "headers", {}).get("Content-Length")
+    if content_length is not None:
+        parsed_length: int | None = None
+        with contextlib.suppress(ValueError):
+            parsed_length = int(content_length)
+        if parsed_length is not None and parsed_length > max_download_bytes:
+            raise ValueError(
+                f"Dataset Content-Length ({content_length} bytes) exceeds "
+                f"limit of {max_download_bytes} bytes"
+            )
 
-    if not _is_google_drive_url(url):
-        raise ValueError("Only Google Drive dataset URLs are allowed.")
+    digest = hashlib.sha256()
+    bytes_written = 0
+    try:
+        with dest_path.open("wb") as handle:
+            for chunk in resp.iter_content(chunk_size=65536):
+                if not chunk:
+                    continue
+                bytes_written += len(chunk)
+                if bytes_written > max_download_bytes:
+                    raise ValueError(
+                        f"Dataset download exceeds limit of {max_download_bytes} bytes"
+                    )
+                digest.update(chunk)
+                handle.write(chunk)
+    except Exception:
+        with contextlib.suppress(OSError):
+            dest_path.unlink()
+        raise
 
-    folder = f"workspace/job_{job_id}"
-    os.makedirs(folder, exist_ok=True)
-
-    file_path = f"{folder}/dataset"
-
-    print("[DATASET] Downloading dataset...")
-
-    # fuzzy=True allows normal Drive links
-    downloaded_file = gdown.download(
-        url,
-        file_path,
-        quiet=False,
-        fuzzy=True
-    )
-    if not downloaded_file or not os.path.exists(downloaded_file):
-        raise RuntimeError("Dataset download failed.")
-
-    # Detect if zip file
-    if zipfile.is_zipfile(downloaded_file):
-
-        print("[DATASET] ZIP detected. Extracting...")
-
-        with zipfile.ZipFile(downloaded_file, 'r') as z:
-            z.extractall(folder)
-
-        print("[DATASET] Extraction complete.")
-
-    else:
-        print("[DATASET] Not a ZIP file. Using directly.")
-
-    return folder
+    if zipfile.is_zipfile(dest_path):
+        _safe_extract_zip(dest_path, data_dir, max_extract_bytes=max_extract_bytes)
+    return digest.hexdigest()
