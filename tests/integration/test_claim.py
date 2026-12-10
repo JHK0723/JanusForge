@@ -45,7 +45,7 @@ def make_study(conn: psycopg.Connection, team_id: uuid.UUID, status: str = "ACTI
         uuid.uuid4(),
         status,
         "max_trials" if status == "STOPPED_AT_CAP" else None,
-        json.dumps({"kind": "upload", "upload_id": "u1"}),
+        json.dumps({"kind": "storage", "path": "studies/s1/code.zip"}),
         json.dumps({"kind": "url", "url": "https://example.com/d.csv"}),
         json.dumps({"lr": {"type": "float", "low": 0.001, "high": 0.1}}),
         json.dumps({"cpus": 2, "memory_gb": 4, "timeout_s": 600}),

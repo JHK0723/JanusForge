@@ -375,13 +375,18 @@ def test_claim_wait_above_60_is_rejected(client: TestClient, sql: psycopg.Connec
     assert error_code(resp) == "validation_error"
 
 
-def test_claim_rolls_back_when_the_study_refs_are_invalid(
-    client: TestClient, sql: psycopg.Connection[Any]
+def test_claim_rolls_back_when_the_assignment_cannot_be_built(
+    client: TestClient, sql: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # The studies table refuses refs a claim cannot read (migration
+    # 20261210140000), so simulate the failure inside the claim instead.
+    def broken(*_a: Any, **_kw: Any) -> Any:
+        raise ValueError("stored limits do not validate")
+
+    monkeypatch.setattr("Backend.api.worker_api.Limits.model_validate", broken)
     team_id, enrol = new_team(sql)
     _, auth = register(client, enrol)
-    study_id = new_study(sql, team_id, code_ref=Jsonb({"kind": "upload", "upload_id": "u"}))
-    trial_id = queue_trial(sql, team_id, study_id)
+    trial_id = queue_trial(sql, team_id, new_study(sql, team_id))
     lenient = TestClient(client.app, raise_server_exceptions=False)
     resp = lenient.post("/v1/trials/claim?wait=0", json={"slots_free": 1}, headers=auth)
     assert resp.status_code == 500

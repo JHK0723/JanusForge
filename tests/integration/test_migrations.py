@@ -41,7 +41,7 @@ def make_study(db: psycopg.Connection, team_id: uuid.UUID, **overrides: Any) -> 
         "team_id": team_id,
         "created_by": uuid.uuid4(),
         "name": "sweep",
-        "code_ref": json.dumps({"kind": "upload", "upload_id": "u1"}),
+        "code_ref": json.dumps({"kind": "storage", "path": "studies/s1/code.zip"}),
         "dataset_ref": json.dumps({"kind": "url", "url": "https://example.com/d.csv"}),
         "direction": "maximize",
         "search_space": json.dumps({"lr": {"type": "float", "low": 0.001, "high": 0.1}}),

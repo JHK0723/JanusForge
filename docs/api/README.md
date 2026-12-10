@@ -30,6 +30,16 @@ DATABASE_URL=postgresql://... uv run uvicorn Backend.main:app --reload
 | Upload URL | Path `trials/{trial_id}/{attempt}/{name}`. Until A17 the URL is a dev store on the API itself (HMAC-signed with a per-process key, 5 minutes, exact size). |
 | Result | Stores the outcome, clears the lease and writes one `trial.finished` outbox row in the same transaction. Every artifact must be a path returned by upload URL for this attempt. Sending the same attempt's result again answers `204` and changes nothing (the first report wins). |
 
+### Stored study refs (for A12)
+
+A claim builds the assignment from the study row, so `studies` only accepts refs a worker can use (migration `20261210140000_study_refs_claimable.sql`):
+
+- `code_ref` must be `{"kind": "storage", "path": "<relative path, no '..'>"}`. `POST /v1/studies` receives `{"kind": "upload", "upload_id": ...}` (Contract.md section 8) and must resolve the upload to its storage path before inserting the study.
+- `dataset_ref` must be `{"kind": "url", "url": ...}`.
+- `limits` must have `cpus > 0`, `memory_gb > 0` and a positive whole `timeout_s`.
+
+Anything else fails the insert with a check violation instead of breaking every later claim.
+
 ## Mock worker API
 
 `Backend/mock/` answers every endpoint in Contract.md section 6 with fixed data and keeps no state. The worker's unit tests use it; a unit test checks that it publishes the same OpenAPI spec as the real API.
