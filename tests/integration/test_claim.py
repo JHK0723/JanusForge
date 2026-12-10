@@ -243,6 +243,31 @@ def test_reclaim_after_requeue_increments_attempt(db: psycopg.Connection) -> Non
     assert second is not None and second["id"] == trial and second["attempt"] == 2
 
 
+def test_reclaim_keeps_the_first_start_time(db: psycopg.Connection) -> None:
+    team = make_team(db)
+    trial = make_trial(db, team, make_study(db, team))
+    worker = make_worker(db, team)
+    assert claim(db, worker) is not None
+    # now() is fixed inside this test's transaction, so move the first start
+    # into the past; otherwise overwriting it would look the same.
+    first_start = _one(
+        db,
+        "update trials set started_at = now() - interval '10 minutes' where id = %s "
+        "returning started_at",
+        trial,
+    )
+    db.execute(
+        "update trials set status = 'QUEUED', worker_id = null, lease_expires_at = null "
+        "where id = %s",
+        (trial,),
+    )
+
+    second = claim(db, worker)
+
+    assert second is not None and second["attempt"] == 2
+    assert second["started_at"] == first_start
+
+
 @pytest.mark.parametrize("lease_seconds", [0, -5, 3601])
 def test_claim_rejects_bad_lease_length(db: psycopg.Connection, lease_seconds: int) -> None:
     team = make_team(db)
