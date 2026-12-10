@@ -49,6 +49,17 @@ describe("JanusForge web shell (Task B3)", () => {
     }
   });
 
+  it("shows study API unavailable notice on 404", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("Not Found", { status: 404 }),
+    );
+
+    renderApp(["/"]);
+    await waitFor(() => {
+      expect(screen.getByText("Study API is not available yet")).toBeInTheDocument();
+    });
+  });
+
   it("shows error state when studies API fails", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response("Internal Server Error", { status: 500 }),

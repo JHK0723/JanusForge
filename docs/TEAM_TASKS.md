@@ -63,7 +63,7 @@ Mission: the server is correct under concurrency and failure, can be seen into, 
 
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
-| A7 | SQL claim function | One function claims with `FOR UPDATE SKIP LOCKED`, matches requirements, sets lease and increments `attempt`; a concurrency test with many parallel claims never hands a trial out twice | `db-engineer` | A2 | todo |
+| A7 | SQL claim function | One function claims with `FOR UPDATE SKIP LOCKED`, matches requirements, sets lease and increments `attempt`; a concurrency test with many parallel claims never hands a trial out twice | `db-engineer` | A2 | done |
 | A8 | Real worker API | Endpoints in `Contract.md` section 6 replace the mock; fencing returns `stale_attempt` and `lease_lost`; claim long-polls up to `wait` | `api-engineer` | A7 | todo |
 | A9 | Lease reaper | A `reap_expired_leases()` SQL function requeues expired leases and fails trials after the retry limit; the consumers service calls it on a timer; a test kills a lease and sees the requeue | `db-engineer` | A7 | todo |
 | A10 | Outbox, relay and queues | State changes write `outbox` rows in the same transaction; the relay publishes with confirms; `infra/rabbitmq/definitions.json` loads; consumers are idempotent on `event_id` | `messaging-engineer` | A2 | todo |
@@ -121,7 +121,7 @@ Mission: the worker never trusts submitted code with the host, and the product i
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
 | B1 | Worker config and cleanup | One settings module with the names in `Contract.md` section 12; all use of `SUPABASE_URI` and database clients removed from `Engine/`; the duplicate `Engine/__init__.py` content and unused modules (`execution_pool.py`, `job_manager.py`) removed once nothing imports them | `worker-engineer` | none | done |
-| B2 | Worker against the mock | The worker registers, claims, heartbeats and reports against A1's mock; unit tests cover the protocol including `stale_attempt` handling | `worker-engineer` | A1 | todo |
+| B2 | Worker against the mock | The worker registers, claims, heartbeats and reports against A1's mock; unit tests cover the protocol including `stale_attempt` handling | `worker-engineer` | A1 | done |
 | B3 | Web app shell | `web/` with Vite, React, TypeScript (strict), Tailwind, router, TanStack Query; Supabase sign-in; client generated from `docs/api/openapi.json`; empty study list at phone and desktop width; Vitest runs in CI | `frontend-engineer` | A1 | done |
 
 **Gate (shared with A):** stack boots, CI is green, the worker runs against the mock.

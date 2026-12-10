@@ -22,6 +22,15 @@ def _require_int(value: Any, param: str, field: str) -> int:
     return int(value)
 
 
+def _require_log_flag(spec: Mapping[str, Any], param: str) -> bool:
+    raw = spec.get("log")
+    if raw is None:
+        return False
+    if not isinstance(raw, bool):
+        raise ValueError(f"Parameter {param!r}: log must be a bool, got {raw!r}")
+    return raw
+
+
 def _validate_float_spec(name: str, spec: Mapping[str, Any]) -> None:
     if "low" not in spec or "high" not in spec:
         raise ValueError(f"Parameter {name!r}: float spec requires 'low' and 'high'")
@@ -30,7 +39,7 @@ def _validate_float_spec(name: str, spec: Mapping[str, Any]) -> None:
     if low > high:
         raise ValueError(f"Parameter {name!r}: low ({low}) > high ({high})")
 
-    is_log = bool(spec.get("log", False))
+    is_log = _require_log_flag(spec, name)
     step = spec.get("step")
 
     if is_log:
@@ -52,7 +61,7 @@ def _validate_int_spec(name: str, spec: Mapping[str, Any]) -> None:
     if low > high:
         raise ValueError(f"Parameter {name!r}: low ({low}) > high ({high})")
 
-    is_log = bool(spec.get("log", False))
+    is_log = _require_log_flag(spec, name)
     raw_step = spec.get("step")
     step = 1 if raw_step is None else _require_int(raw_step, name, "step")
     if step < 1:

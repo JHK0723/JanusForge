@@ -42,7 +42,20 @@ export function StudiesPage() {
         </div>
       )}
 
-      {!isLoading && !isError && studies.length === 0 && (
+      {!isLoading && !isError && data?.apiUnavailable && (
+        <div
+          role="status"
+          className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-6 text-sm text-amber-200"
+        >
+          <p className="font-medium text-amber-100">Study API is not available yet</p>
+          <p className="mt-1 text-amber-200/90">
+            <code className="font-mono">/v1/studies</code> returned 404. Check{" "}
+            <code className="font-mono">VITE_API_URL</code> or wait for the Study API (A12).
+          </p>
+        </div>
+      )}
+
+      {!isLoading && !isError && !data?.apiUnavailable && studies.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/60 p-8 text-center">
           <h2 className="text-base font-medium text-white">No studies yet</h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-300">

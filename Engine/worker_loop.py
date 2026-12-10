@@ -1,14 +1,13 @@
-import sys
-import os
+"""CLI loop wrapper for running the JanusForge worker."""
+
+from __future__ import annotations
+
 import time
 
-# Add project root (JanusForge) to Python path
-sys.path.append(
-    os.path.abspath(os.path.join(os.path.dirname(__file__), "../../"))
-)
 from Engine.worker_service import WorkerService
 
-def start_worker():
+
+def start_worker() -> None:
     service = WorkerService()
     service.start()
     try:

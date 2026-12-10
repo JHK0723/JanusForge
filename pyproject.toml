@@ -47,15 +47,6 @@ extend-exclude = [
     "Engine/tests/test_dataset.py",
     "Engine/tests/test_execution.py",
     "Engine/tests/test_worker.py",
-    # Old worker modules, rewritten against the v1 API in B2/B6/B9.
-    "Engine/backend_client.py",
-    "Engine/dataset_handler.py",
-    "Engine/heartbeat.py",
-    "Engine/job_watcher.py",
-    "Engine/main.py",
-    "Engine/trial_runner.py",
-    "Engine/worker_loop.py",
-    "Engine/worker_service.py",
 ]
 
 [tool.ruff.lint]
@@ -77,12 +68,26 @@ ignore = [
 python_version = "3.12"
 strict = true
 explicit_package_bases = true
-files = ["Backend/api", "Backend/mock", "Backend/search", "Backend/tools", "tests"]
-
-# Legacy worker client, imported by tests/unit/engine. Remove when B2 types it.
-[[tool.mypy.overrides]]
-module = "Engine.backend_client"
-ignore_errors = true
+files = [
+    "Backend/api",
+    "Backend/mock",
+    "Backend/search",
+    "Backend/tools",
+    "Engine/__init__.py",
+    "Engine/__main__.py",
+    "Engine/backend_client.py",
+    "Engine/config.py",
+    "Engine/dataset_handler.py",
+    "Engine/executor.py",
+    "Engine/hardware.py",
+    "Engine/heartbeat.py",
+    "Engine/identity.py",
+    "Engine/logger.py",
+    "Engine/main.py",
+    "Engine/worker_loop.py",
+    "Engine/worker_service.py",
+    "tests",
+]
 
 # ---------------------------------------------------------------------------
 # pytest: tests/unit runs without services; tests/integration needs Postgres.

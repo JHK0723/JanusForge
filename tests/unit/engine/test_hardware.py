@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
 
 import pytest
+import requests
 
 from Engine.backend_client import BackendClient
+from Engine.config import WorkerSettings
 from Engine.hardware import calculate_slots, detect_gpus, detect_hardware
 
 
@@ -22,6 +25,7 @@ def _fake_completed(stdout: str, returncode: int = 0) -> subprocess.CompletedPro
 
 
 def test_detect_hardware_does_not_import_torch_in_fresh_process() -> None:
+    repo_root = Path(__file__).resolve().parents[3]
     proc = subprocess.run(
         [
             sys.executable,
@@ -32,6 +36,7 @@ def test_detect_hardware_does_not_import_torch_in_fresh_process() -> None:
                 "assert 'torch' not in sys.modules"
             ),
         ],
+        cwd=repo_root,
         capture_output=True,
         text=True,
         check=False,
@@ -175,11 +180,12 @@ def test_calculate_slots_invalid_max_slots_raises() -> None:
 
 def test_live_hardware_detection_and_backend_client_smoke(
     monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> None:
     """Smoke test running real host hardware detection and BackendClient wiring."""
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("JANUS_MAX_SLOTS", "2")
-    monkeypatch.setenv("JANUS_WORKER_TOKEN", "smoke-token")
+    monkeypatch.setenv("JANUS_ENROLMENT_TOKEN", "smoke-enrol")
 
     hw = detect_hardware()
     slots = calculate_slots(hw)
@@ -193,17 +199,30 @@ def test_live_hardware_detection_and_backend_client_smoke(
         assert isinstance(gpu["vram_gb"], float) and gpu["vram_gb"] >= 0
     assert 1 <= slots <= 2
 
-    client: Any = BackendClient()  # BackendClient gets typed in B2
+    settings = WorkerSettings(
+        api_url="http://127.0.0.1:8000",
+        enrolment_token="smoke-enrol",
+        worker_token=None,
+        workspace_dir=tmp_path,
+        max_slots=2,
+    )
+    client = BackendClient(settings=settings)
     captured: dict[str, Any] = {}
 
-    def fake_request(method: str, path: str, **kwargs: Any) -> dict[str, bool]:
+    class _FakeResponse:
+        def json(self) -> dict[str, str]:
+            return {"worker_id": "11111111-1111-4111-8111-111111111111", "worker_token": "tok"}
+
+    def fake_request(method: str, path: str, **kwargs: Any) -> requests.Response:
         captured["method"] = method
         captured["path"] = path
-        captured["json"] = kwargs.get("json")
-        return {"ok": True}
+        captured["json"] = kwargs.get("json_body")
+        return _FakeResponse()  # type: ignore[return-value]
 
     monkeypatch.setattr(client, "_request", fake_request)
-    client.register_worker(hw)
-    assert captured["json"]["cpu_cores"] == hw["cpu_cores"]
-    assert captured["json"]["ram_gb"] == int(hw["ram_gb"])
-    assert captured["json"]["gpu_available"] == bool(hw["gpus"])
+    worker_id, worker_token = client.register_worker(name="smoke-box", hardware=hw, slots=slots)
+    assert worker_id == "11111111-1111-4111-8111-111111111111"
+    assert worker_token == "tok"
+    assert captured["path"] == "/v1/workers/register"
+    assert captured["json"]["hardware"] == hw
+    assert captured["json"]["slots"] == slots

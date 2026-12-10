@@ -14,6 +14,7 @@ export interface StudySummary {
 export interface StudyListResponse {
   items: StudySummary[];
   next_cursor: string | null;
+  apiUnavailable?: boolean;
 }
 
 export async function fetchStudies(accessToken: string | null): Promise<StudyListResponse> {
@@ -25,8 +26,8 @@ export async function fetchStudies(accessToken: string | null): Promise<StudyLis
 
   const response = await fetch(`${apiUrl}/v1/studies`, { headers });
   if (response.status === 404) {
-    // Study endpoints arrive in A12; show empty state cleanly until then.
-    return { items: [], next_cursor: null };
+    // Study endpoints arrive in A12; surface an honest notice instead of an empty list.
+    return { items: [], next_cursor: null, apiUnavailable: true };
   }
   if (!response.ok) {
     throw new Error(`Failed to load studies (HTTP ${response.status})`);
@@ -39,9 +40,9 @@ export async function fetchStudies(accessToken: string | null): Promise<StudyLis
 }
 
 export function useStudies() {
-  const { accessToken } = useAuth();
+  const { user, accessToken } = useAuth();
   return useQuery({
-    queryKey: ["studies", accessToken],
+    queryKey: ["studies", user?.id ?? null],
     queryFn: () => fetchStudies(accessToken),
   });
 }
