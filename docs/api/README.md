@@ -9,9 +9,30 @@ uv run python -m Backend.tools.export_openapi --check  # CI: fail if stale
 
 Request and response models live in `Backend/api/worker_schemas.py`. Changing them changes this file and needs both people to review (Contract.md section 2).
 
-## Mock worker API (until task A8)
+## Real worker API (A8)
 
-`Backend/mock/` answers every endpoint in Contract.md section 6 with fixed data and keeps no state. Build and test the worker against it.
+`Backend/main.py` serves every endpoint in Contract.md section 6 against Postgres. It needs `DATABASE_URL` pointing at a database with every migration in `supabase/migrations/` applied:
+
+```
+DATABASE_URL=postgresql://... uv run uvicorn Backend.main:app --reload
+```
+
+| Call | Behaviour |
+| --- | --- |
+| Register | The bearer token is the team enrolment token, matched by its sha256 against `teams.enrolment_token_hash`. Returns a new worker token; only its sha256 is stored. |
+| Any other call | The bearer token is a worker token. Unknown or revoked: `401 unauthorized`. |
+| Worker heartbeat | Records `slots_free` and the heartbeat time, and the hardware if sent. Another `worker_id`: `403 forbidden`; `slots_free` above the registered slots: `422`. |
+| Claim | Calls `claim_trial()` (A7) with a 60 s lease. With nothing that fits it polls every second until `wait` (max 60) runs out, then answers `204`. `slots_free: 0` answers `204` at once. |
+| Trial of another team, or unknown | `404 not_found` |
+| `attempt` is not the trial's current attempt, or another worker holds it | `409 stale_attempt` |
+| Right attempt, but the trial is no longer `RUNNING` or its lease has expired | `409 lease_lost` |
+| Trial heartbeat | Extends the lease to 60 s from now. |
+| Upload URL | Path `trials/{trial_id}/{attempt}/{name}`. Until A17 the URL is a dev store on the API itself (HMAC-signed with a per-process key, 5 minutes, exact size). |
+| Result | Stores the outcome, clears the lease and writes one `trial.finished` outbox row in the same transaction. Every artifact must be a path returned by upload URL for this attempt. Sending the same attempt's result again answers `204` and changes nothing (the first report wins). |
+
+## Mock worker API
+
+`Backend/mock/` answers every endpoint in Contract.md section 6 with fixed data and keeps no state. The worker's unit tests use it; a unit test checks that it publishes the same OpenAPI spec as the real API.
 
 ```
 uv run python -m Backend.mock            # http://127.0.0.1:8000, docs at /docs

@@ -26,5 +26,5 @@ USER janus
 
 EXPOSE 8000
 
-# Until the real API lands (A8), the image serves the mock worker API.
-CMD ["uvicorn", "Backend.mock.worker_api:app", "--host", "0.0.0.0", "--port", "8000"]
+# The real API. It needs DATABASE_URL at runtime (never baked into the image).
+CMD ["uvicorn", "Backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
