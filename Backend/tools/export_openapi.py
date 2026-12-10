@@ -11,7 +11,7 @@ import json
 import sys
 from pathlib import Path
 
-from Backend.mock.worker_api import create_app
+from Backend.main import create_app
 
 SPEC_PATH = Path(__file__).resolve().parents[2] / "docs" / "api" / "openapi.json"
 

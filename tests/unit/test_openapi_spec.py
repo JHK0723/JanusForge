@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+from Backend.main import create_app
+from Backend.mock.worker_api import create_app as create_mock_app
 from Backend.tools.export_openapi import SPEC_PATH, render_spec
 
 WORKER_PATHS = {
@@ -35,3 +37,13 @@ def test_error_descriptions_do_not_depend_on_python_version() -> None:
     from Backend.api.errors import error_responses
 
     assert error_responses(422)[422]["description"] == "Unprocessable Content"
+
+
+def test_real_api_and_mock_publish_the_same_spec() -> None:
+    """The worker is built against the mock: it must stay a faithful stand-in."""
+    assert create_app().openapi() == create_mock_app().openapi()
+
+
+def test_dev_storage_is_not_in_the_spec() -> None:
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    assert not any(p.startswith("/v1/dev-storage") for p in spec["paths"])

@@ -21,9 +21,7 @@ JanusForge is a distributed ML job system with three main parts:
 
 ## Repository Layout
 
-- `Backend/main.py`: API endpoints and job lifecycle transitions.
-- `Backend/auth.py`: Supabase JWT validation (`Authorization: Bearer <token>`).
-- `Backend/database.py`: Supabase client initialization.
+- `Backend/main.py`: the API app (worker API in `Backend/api/worker_api.py`).
 - `Engine/worker_loop.py`: worker startup orchestration.
 - `Engine/job_watcher.py`: polling loop, compatibility check, lock/acquire, execution launch.
 - `Engine/execution_pool.py`: multiprocessing pool for trials.
@@ -102,12 +100,13 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
 
 ## Running Backend
 
-`Backend/main.py` uses local imports (`from database import ...`), so start it from `Backend/`:
+From the repository root, with `DATABASE_URL` set to a Postgres that has every migration in `supabase/migrations/` applied:
 
 ```bash
-cd Backend
-uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+uv run uvicorn Backend.main:app --host 127.0.0.1 --port 8000 --reload
 ```
+
+See `docs/api/README.md` for the worker API it serves.
 
 ## Running Engine Worker
 

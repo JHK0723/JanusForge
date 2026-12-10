@@ -101,6 +101,15 @@ jobs:
           npm run typecheck
           npm test -- --run
           npm run build
+      - name: Generated API types match docs/api/openapi.json
+        if: hashFiles('web/package-lock.json') != ''
+        working-directory: web
+        run: |
+          npm run generate:api
+          git diff --exit-code -- src/api/schema.d.ts || {
+            echo "web/src/api/schema.d.ts is stale: run 'npm run generate:api' in web/ and commit it"
+            exit 1
+          }
 
   image:
     name: backend image builds

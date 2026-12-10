@@ -14,8 +14,9 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, FastAPI, Query, Request, Response
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials
 
+from Backend.api.app_info import API_DESCRIPTION, API_TITLE, API_VERSION, bearer_scheme
 from Backend.api.errors import ApiError, error_responses, install_error_handlers
 from Backend.api.request_id import RequestIdMiddleware
 from Backend.api.worker_schemas import (
@@ -35,9 +36,6 @@ from Backend.api.worker_schemas import (
     WorkerHeartbeatRequest,
 )
 
-API_TITLE = "JanusForge API"
-API_VERSION = "1.0.0"
-
 # Fixed values. The worker's tests can rely on them.
 ENROLMENT_TOKEN = "mock-enrolment-token"
 WORKER_TOKEN = "mock-worker-token"
@@ -51,9 +49,6 @@ UPLOAD_URL_SECONDS = 300
 MAX_WAIT_SECONDS = 60
 
 
-bearer_scheme = HTTPBearer(
-    auto_error=False, description="Enrolment token for register, worker token otherwise"
-)
 Credentials = Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)]
 
 
@@ -200,7 +195,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=API_TITLE,
         version=API_VERSION,
-        description="JanusForge control plane API. Contract: docs/Contract.md.",
+        description=API_DESCRIPTION,
     )
     app.add_middleware(RequestIdMiddleware)
     install_error_handlers(app)
