@@ -17,6 +17,8 @@ dist/
 
 # Ignore runtime workspace data
 Engine/tests/workspace/
+workspace/
+.worker_identity.json
 
 # Virtual Environments
 venv/
