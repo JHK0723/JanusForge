@@ -35,7 +35,8 @@ def test_build_docker_command_applies_hardening_flags(tmp_path: Path) -> None:
         "--security-opt" in cmd and cmd[cmd.index("--security-opt") + 1] == "no-new-privileges:true"
     )
     assert "--read-only" in cmd
-    assert "--user" in cmd and cmd[cmd.index("--user") + 1] == "65534:65534"
+    assert "--user" in cmd and ":" in cmd[cmd.index("--user") + 1]
+    assert cmd[cmd.index("--user") + 1] != "0:0"
     assert "--cpus" in cmd and cmd[cmd.index("--cpus") + 1] == "1.5"
     assert "--memory" in cmd and cmd[cmd.index("--memory") + 1] == "1024m"
     assert "--memory-swap" in cmd and cmd[cmd.index("--memory-swap") + 1] == "1024m"

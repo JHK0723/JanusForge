@@ -23,6 +23,18 @@ ALLOWED_ARTIFACT_EXTS = frozenset(
 _SANDBOX_UID_GID = "65534:65534"
 
 
+def _sandbox_user() -> str:
+    """Return non-root uid:gid matching the host user on POSIX so bind mounts are accessible."""
+    getuid = getattr(os, "getuid", None)
+    getgid = getattr(os, "getgid", None)
+    if callable(getuid) and callable(getgid):
+        uid = int(getuid())
+        gid = int(getgid())
+        if uid != 0:
+            return f"{uid}:{gid}"
+    return _SANDBOX_UID_GID
+
+
 def _docker_host_env() -> dict[str, str]:
     """Minimal host env for invoking docker CLI without leaking worker secrets."""
     env: dict[str, str] = {}
@@ -93,7 +105,7 @@ def build_docker_command(
         "no-new-privileges:true",
         "--read-only",
         "--user",
-        _SANDBOX_UID_GID,
+        _sandbox_user(),
         "--cpus",
         f"{cpus:g}",
         "--memory",

@@ -98,10 +98,16 @@ def test_escape_cannot_open_network_socket(tmp_path: Path) -> None:
         "import socket\n"
         "s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)\n"
         "s.settimeout(2)\n"
-        "s.connect(('1.1.1.1', 80))\n"
+        "try:\n"
+        "    s.connect(('1.1.1.1', 80))\n"
+        "except OSError:\n"
+        "    print('NETWORK_BLOCKED')\n"
+        "else:\n"
+        "    raise AssertionError('Outbound network connection succeeded')\n"
     )
-    res, _ = _run_script(tmp_path, script)
-    assert res["exit_code"] != 0
+    res, log = _run_script(tmp_path, script)
+    assert res["exit_code"] == 0, log
+    assert "NETWORK_BLOCKED" in log
 
 
 def test_escape_cannot_write_outside_workspace(tmp_path: Path) -> None:
@@ -123,21 +129,30 @@ def test_escape_fork_bomb_hits_pids_limit(tmp_path: Path) -> None:
     script = (
         "import os, time\n"
         "children = []\n"
-        "for _ in range(100):\n"
-        "    pid = os.fork()\n"
-        "    if pid == 0:\n"
-        "        time.sleep(5)\n"
-        "        os._exit(0)\n"
-        "    children.append(pid)\n"
+        "try:\n"
+        "    for _ in range(100):\n"
+        "        pid = os.fork()\n"
+        "        if pid == 0:\n"
+        "            time.sleep(5)\n"
+        "            os._exit(0)\n"
+        "        children.append(pid)\n"
+        "except OSError:\n"
+        "    print('PIDS_LIMITED')\n"
+        "else:\n"
+        "    raise AssertionError('Fork bomb was not stopped by pids limit')\n"
     )
-    res, _ = _run_script(tmp_path, script, pids=12, timeout_s=10)
-    assert res["exit_code"] != 0
+    res, log = _run_script(tmp_path, script, pids=12, timeout_s=10)
+    assert res["exit_code"] == 0, log
+    assert "PIDS_LIMITED" in log
 
 
 def test_escape_exceed_memory_is_killed(tmp_path: Path) -> None:
-    script = "buf = bytearray(256 * 1024 * 1024)\nprint(len(buf))\n"
-    res, _ = _run_script(tmp_path, script, memory_gb=0.064, timeout_s=15)
+    script = (
+        "print('ALLOCATING', flush=True)\nbuf = bytearray(256 * 1024 * 1024)\nprint(len(buf))\n"
+    )
+    res, log = _run_script(tmp_path, script, memory_gb=0.064, timeout_s=15)
     assert res["exit_code"] != 0
+    assert "ALLOCATING" in log
 
 
 def test_sandbox_enforces_hard_timeout(tmp_path: Path) -> None:
