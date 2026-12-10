@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import threading
@@ -18,11 +19,37 @@ from pathlib import Path
 from typing import Any
 
 from Engine.hardware import HardwareInfo
-from Engine.trial_runner import (
-    ALLOWED_ARTIFACT_EXTS,
-    METRIC_PATTERN,
-    _build_trial_env,
-)
+
+METRIC_PATTERN = re.compile(r"METRIC\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)")
+ALLOWED_ARTIFACT_EXTS = {
+    ".png",
+    ".jpg",
+    ".jpeg",
+    ".svg",
+    ".gif",
+    ".webp",
+    ".log",
+    ".txt",
+}
+
+
+def _build_trial_env(
+    data_path: str,
+    output_dir: str,
+    trial_params: Mapping[str, Any],
+    trial_number: int,
+) -> dict[str, str]:
+    """Build an allow-listed environment for the trial subprocess."""
+    env: dict[str, str] = {}
+    for key in ("PATH", "SYSTEMROOT", "TEMP", "TMP"):
+        val = os.environ.get(key)
+        if val is not None:
+            env[key] = val
+    env["DATA_PATH"] = data_path
+    env["OUTPUT_DIR"] = output_dir
+    env["JANUS_TRIAL_PARAMS"] = json.dumps(dict(trial_params or {}))
+    env["JANUS_TRIAL_NUMBER"] = str(trial_number)
+    return env
 
 
 @dataclass(frozen=True)
@@ -93,21 +120,38 @@ def execute_trial(
     *,
     cancel_event: threading.Event | None = None,
     dataset_sha256: str = "",
+    allow_host_exec: bool | None = None,
 ) -> TrialExecutionResult:
     """Run train.py inside workspace and collect metric, artifacts, and bundle.
 
-    Note: sandbox isolation is added in B8/B9; until then this runs only trusted
-    local test scripts or code_string provided in tests.
+    Host subprocess execution is disabled by default until the Docker sandbox
+    (B8/B9) lands; pass allow_host_exec=True or set JANUS_ALLOW_HOST_EXEC=1
+    only for trusted local tests. Never executes code fields from assignment.
     """
+    host_exec_allowed = (
+        os.getenv("JANUS_ALLOW_HOST_EXEC") == "1" if allow_host_exec is None else allow_host_exec
+    )
+    if not host_exec_allowed:
+        return TrialExecutionResult(
+            ok=False,
+            metric=None,
+            error=(
+                "Host execution is disabled until the Docker sandbox (B8/B9) lands; "
+                "set JANUS_ALLOW_HOST_EXEC=1 only for trusted local tests"
+            ),
+            artifacts=[],
+            bundle=None,
+            gpu_seconds=0.0,
+        )
+
     workspace.mkdir(parents=True, exist_ok=True)
+    data_dir = workspace / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
     output_dir = workspace / "outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
     script_path = workspace / "train.py"
 
-    if "code_string" in assignment:
-        script_path.write_text(str(assignment["code_string"]), encoding="utf-8")
-    elif not script_path.exists():
-        # Placeholder check until B8/B9 downloads code_ref bundles from storage.
+    if not script_path.is_file():
         return TrialExecutionResult(
             ok=False,
             metric=None,
@@ -123,7 +167,7 @@ def execute_trial(
     limits = assignment.get("limits") or {}
     timeout_s = float(limits.get("timeout_s") or 3600)
 
-    env = _build_trial_env(str(workspace.resolve()), str(output_dir.resolve()), params, attempt)
+    env = _build_trial_env(str(data_dir.resolve()), str(output_dir.resolve()), params, attempt)
     env["JANUS_SEED"] = str(int(assignment.get("seed", 0)))
     python_exec = os.getenv("JANUS_PYTHON_EXECUTABLE") or sys.executable
 
@@ -164,6 +208,7 @@ def execute_trial(
 
     finished_at = datetime.now(UTC)
     duration_s = max(0.0, time.monotonic() - t0)
+    # Wall-clock proxy on GPU hosts until B9 tracks per-trial GPU allocation.
     gpu_seconds = round(duration_s, 3) if hardware.get("gpus") else 0.0
 
     if aborted:

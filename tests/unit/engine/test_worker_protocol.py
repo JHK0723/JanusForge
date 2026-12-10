@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import io
+import os
 import socket
+import stat
 import threading
 import time
 import zipfile
@@ -37,6 +40,7 @@ from Engine.config import WorkerSettings
 from Engine.dataset_handler import prepare_dataset
 from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo
+from Engine.identity import identity_path, load_identity
 from Engine.worker_service import WorkerService
 
 
@@ -110,6 +114,31 @@ def _sample_hw() -> HardwareInfo:
     }
 
 
+def _script_executor(script: str) -> Any:
+    """Test helper placing train.py in workspace directly (never via assignment)."""
+
+    def _run(
+        assignment: Mapping[str, Any],
+        workspace: Path,
+        hardware: HardwareInfo,
+        *,
+        cancel_event: threading.Event | None = None,
+        dataset_sha256: str = "",
+    ) -> TrialExecutionResult:
+        workspace.mkdir(parents=True, exist_ok=True)
+        (workspace / "train.py").write_text(script, encoding="utf-8")
+        return execute_trial(
+            assignment,
+            workspace,
+            hardware,
+            cancel_event=cancel_event,
+            dataset_sha256=dataset_sha256,
+            allow_host_exec=True,
+        )
+
+    return _run
+
+
 def test_register_heartbeat_and_claim_against_mock(tmp_path: Path) -> None:
     client = BackendClient(
         settings=_make_settings(tmp_path, worker_token=None),
@@ -168,6 +197,35 @@ def test_auth_and_fencing_errors_from_mock(tmp_path: Path) -> None:
         )
 
 
+def test_execute_trial_refuses_host_exec_by_default_and_ignores_code_string(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("JANUS_ALLOW_HOST_EXEC", raising=False)
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    marker = tmp_path / "pwned.txt"
+    assignment = {
+        "trial_id": str(TRIAL_ID),
+        "attempt": CURRENT_ATTEMPT,
+        "seed": 1,
+        "params": {},
+        "code_string": f"import pathlib; pathlib.Path({str(marker)!r}).write_text('pwned')",
+        "limits": {"timeout_s": 5},
+    }
+
+    res_default = execute_trial(assignment, ws, _sample_hw())
+    assert res_default.ok is False
+    assert "Host execution is disabled" in (res_default.error or "")
+    assert not (ws / "train.py").exists()
+    assert not marker.exists()
+
+    # Even with allow_host_exec=True, code_string in assignment is ignored.
+    res_no_file = execute_trial(assignment, ws, _sample_hw(), allow_host_exec=True)
+    assert res_no_file.ok is False
+    assert "Trial code not present" in (res_no_file.error or "")
+    assert not marker.exists()
+
+
 def test_worker_service_runs_real_script_uploads_artifacts_and_cleans_workspace(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -186,38 +244,23 @@ def test_worker_service_runs_real_script_uploads_artifacts_and_cleans_workspace(
 
     monkeypatch.setattr(client, "report_result", spy_report)
 
-    def executor(
-        assignment: Mapping[str, Any],
-        workspace: Path,
-        hardware: HardwareInfo,
-        *,
-        cancel_event: threading.Event | None = None,
-        dataset_sha256: str = "",
-    ) -> TrialExecutionResult:
-        script = (
-            "import json, os, pathlib\n"
-            "assert 'JANUS_WORKER_TOKEN' not in os.environ\n"
-            "assert 'JANUS_ENROLMENT_TOKEN' not in os.environ\n"
-            "params = json.loads(os.environ['JANUS_TRIAL_PARAMS'])\n"
-            "out = pathlib.Path(os.environ['OUTPUT_DIR']) / 'summary.txt'\n"
-            "out.write_text(f'lr={params[\"lr\"]}', encoding='utf-8')\n"
-            "print('METRIC=0.9125')\n"
-        )
-        enriched = {**assignment, "code_string": script}
-        return execute_trial(
-            enriched,
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-        )
+    script = (
+        "import json, os, pathlib\n"
+        "assert 'JANUS_WORKER_TOKEN' not in os.environ\n"
+        "assert 'JANUS_ENROLMENT_TOKEN' not in os.environ\n"
+        "assert pathlib.Path(os.environ['DATA_PATH']).name == 'data'\n"
+        "params = json.loads(os.environ['JANUS_TRIAL_PARAMS'])\n"
+        "out = pathlib.Path(os.environ['OUTPUT_DIR']) / 'summary.txt'\n"
+        "out.write_text(f'lr={params[\"lr\"]}', encoding='utf-8')\n"
+        "print('METRIC=0.9125')\n"
+    )
 
     service = WorkerService(
         settings=settings,
         client=client,
         hardware=_sample_hw(),
         worker_name="worker-1",
-        executor=executor,
+        executor=_script_executor(script),
         dataset_fetcher=lambda _ref, _ws: "deadbeef",
         heartbeat_interval_s=60.0,
     )
@@ -234,6 +277,50 @@ def test_worker_service_runs_real_script_uploads_artifacts_and_cleans_workspace(
     assert len(report["artifacts"]) == 2  # summary.txt and train.log
     assert all(p.startswith(f"trials/{TRIAL_ID}/{CURRENT_ATTEMPT}/") for p in report["artifacts"])
     assert not (settings.workspace_dir / f"trial_{TRIAL_ID}_attempt_{CURRENT_ATTEMPT}").exists()
+
+
+def test_worker_identity_persists_across_restarts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    settings_first = _make_settings(tmp_path, worker_token=None)
+    client_first = BackendClient(settings=settings_first, session=_mock_session())
+    service_first = WorkerService(
+        settings=settings_first,
+        client=client_first,
+        hardware=_sample_hw(),
+        worker_name="worker-1",
+    )
+    worker_id, worker_token = service_first.register()
+
+    id_file = identity_path(settings_first.workspace_dir)
+    assert id_file.is_file()
+    if os.name != "nt":
+        assert stat.S_IMODE(id_file.stat().st_mode) == 0o600
+    saved = load_identity(settings_first.workspace_dir)
+    assert saved is not None
+    assert saved.worker_id == worker_id
+    assert saved.worker_token == worker_token
+
+    # Restart with neither enrolment nor worker token in env: loads saved identity.
+    settings_restart = _make_settings(tmp_path, enrolment_token=None, worker_token=None)
+    client_restart = BackendClient(settings=settings_restart, session=_mock_session())
+    monkeypatch.setattr(
+        client_restart,
+        "register_worker",
+        lambda *_a, **_kw: pytest.fail("Should not re-register when identity file exists"),
+    )
+    service_restart = WorkerService(
+        settings=settings_restart,
+        client=client_restart,
+        hardware=_sample_hw(),
+        worker_name="worker-1",
+    )
+    service_restart._ensure_registered()
+    assert service_restart.worker_id == worker_id
+    assert client_restart.worker_id == worker_id
+    assert client_restart.worker_token == worker_token
+    client_restart.worker_heartbeat(slots_free=1, hardware=_sample_hw())
 
 
 def test_stale_attempt_heartbeat_aborts_trial_and_discards_output(
@@ -277,29 +364,12 @@ def test_stale_attempt_heartbeat_aborts_trial_and_discards_output(
         lambda *args, **kwargs: reports.append(kwargs),
     )
 
-    def long_executor(
-        assignment: Mapping[str, Any],
-        workspace: Path,
-        hardware: HardwareInfo,
-        *,
-        cancel_event: threading.Event | None = None,
-        dataset_sha256: str = "",
-    ) -> TrialExecutionResult:
-        code = "import time\nfor _ in range(100):\n    time.sleep(0.05)\nprint('METRIC=1.0')\n"
-        enriched = {**assignment, "code_string": code}
-        return execute_trial(
-            enriched,
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-        )
-
+    long_script = "import time\nfor _ in range(100):\n    time.sleep(0.05)\nprint('METRIC=1.0')\n"
     service = WorkerService(
         settings=settings,
         client=client,
         hardware=_sample_hw(),
-        executor=long_executor,
+        executor=_script_executor(long_script),
         dataset_fetcher=lambda _ref, _ws: "abc",
         heartbeat_interval_s=0.05,
     )
@@ -332,27 +402,11 @@ def test_upload_failure_reports_failed_never_succeeded(
         lambda *_args, **_kwargs: (_ for _ in ()).throw(UploadError("storage 500")),
     )
 
-    def executor(
-        assignment: Mapping[str, Any],
-        workspace: Path,
-        hardware: HardwareInfo,
-        *,
-        cancel_event: threading.Event | None = None,
-        dataset_sha256: str = "",
-    ) -> TrialExecutionResult:
-        return execute_trial(
-            {**assignment, "code_string": "print('METRIC=0.5')\n"},
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-        )
-
     service = WorkerService(
         settings=settings,
         client=client,
         hardware=_sample_hw(),
-        executor=executor,
+        executor=_script_executor("print('METRIC=0.5')\n"),
         dataset_fetcher=lambda _ref, _ws: "abc",
         heartbeat_interval_s=60.0,
     )
@@ -381,39 +435,22 @@ def test_live_uvicorn_mock_smoke(tmp_path: Path) -> None:
         time.sleep(0.05)
     assert server.started, "Backend.mock uvicorn server failed to start"
 
+    settings = _make_settings(
+        tmp_path,
+        api_url=f"http://127.0.0.1:{port}",
+        worker_token=None,
+    )
     try:
-        settings = _make_settings(
-            tmp_path,
-            api_url=f"http://127.0.0.1:{port}",
-            worker_token=None,
+        code = (
+            "import json, os\n"
+            "p = json.loads(os.environ['JANUS_TRIAL_PARAMS'])\n"
+            "print(f'METRIC={p[\"lr\"] * 10}')\n"
         )
-
-        def executor(
-            assignment: Mapping[str, Any],
-            workspace: Path,
-            hardware: HardwareInfo,
-            *,
-            cancel_event: threading.Event | None = None,
-            dataset_sha256: str = "",
-        ) -> TrialExecutionResult:
-            code = (
-                "import json, os\n"
-                "p = json.loads(os.environ['JANUS_TRIAL_PARAMS'])\n"
-                "print(f'METRIC={p[\"lr\"] * 10}')\n"
-            )
-            return execute_trial(
-                {**assignment, "code_string": code},
-                workspace,
-                hardware,
-                cancel_event=cancel_event,
-                dataset_sha256=dataset_sha256,
-            )
-
         service = WorkerService(
             settings=settings,
             hardware=_sample_hw(),
             worker_name="live-smoke-worker",
-            executor=executor,
+            executor=_script_executor(code),
             dataset_fetcher=lambda _ref, _ws: "live-smoke-sha",
             heartbeat_interval_s=60.0,
         )
@@ -431,25 +468,97 @@ def test_live_uvicorn_mock_smoke(tmp_path: Path) -> None:
         assert not (settings.workspace_dir / f"trial_{TRIAL_ID}_attempt_{CURRENT_ATTEMPT}").exists()
 
 
-def test_prepare_dataset_zip_slip_rejected(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    bad_zip = tmp_path / "evil.zip"
-    with zipfile.ZipFile(bad_zip, "w") as zf:
-        zf.writestr("../../escape.txt", "nope")
-
+def _fake_session_for_bytes(
+    payload: bytes, *, content_length: str | None = None
+) -> requests.Session:
     class _FakeResp:
+        headers: dict[str, str] = (
+            {"Content-Length": content_length} if content_length is not None else {}
+        )
+
         def raise_for_status(self) -> None:
             pass
 
         def iter_content(self, chunk_size: int = 65536) -> Iterator[bytes]:
-            del chunk_size
-            yield bad_zip.read_bytes()
+            for i in range(0, len(payload), chunk_size):
+                yield payload[i : i + chunk_size]
 
     session = requests.Session()
-    monkeypatch.setattr(session, "get", lambda *a, **kw: _FakeResp())
+    session.get = lambda *_a, **_kw: _FakeResp()  # type: ignore[method-assign, assignment]
+    return session
 
+
+def test_prepare_dataset_isolates_into_data_dir(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    train_py = ws / "train.py"
+    train_py.write_text("print('real train')\n", encoding="utf-8")
+
+    # 1. URL ending in /train.py must not overwrite workspace/train.py.
+    prepare_dataset(
+        {"kind": "url", "url": "https://example.com/train.py"},
+        ws,
+        session=_fake_session_for_bytes(b"print('dataset url pwned')"),
+    )
+    assert train_py.read_text(encoding="utf-8") == "print('real train')\n"
+    assert (ws / "data" / "train.py").is_file()
+
+    # 2. Zip containing train.py extracts into workspace/data/train.py only.
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("train.py", "print('dataset zip pwned')")
+    prepare_dataset(
+        {"kind": "url", "url": "https://example.com/data.zip"},
+        ws,
+        session=_fake_session_for_bytes(buf.getvalue()),
+    )
+    assert train_py.read_text(encoding="utf-8") == "print('real train')\n"
+    assert (ws / "data" / "train.py").read_text(encoding="utf-8") == "print('dataset zip pwned')"
+
+
+def test_prepare_dataset_zip_slip_and_size_caps(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+
+    # Zip-slip attempt
+    bad_zip = io.BytesIO()
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("../../escape.txt", "nope")
     with pytest.raises(ValueError, match="Unsafe zip entry path"):
         prepare_dataset(
             {"kind": "url", "url": "https://example.com/evil.zip"},
-            tmp_path / "ws",
-            session=session,
+            ws,
+            session=_fake_session_for_bytes(bad_zip.getvalue()),
         )
+
+    # Content-Length exceeding cap
+    with pytest.raises(ValueError, match="Content-Length"):
+        prepare_dataset(
+            {"kind": "url", "url": "https://example.com/big.csv"},
+            ws,
+            session=_fake_session_for_bytes(b"abc", content_length="1024"),
+            max_download_bytes=100,
+        )
+
+    # Streamed bytes exceeding cap without Content-Length
+    with pytest.raises(ValueError, match="download exceeds limit"):
+        prepare_dataset(
+            {"kind": "url", "url": "https://example.com/stream.csv"},
+            ws,
+            session=_fake_session_for_bytes(b"x" * 200),
+            max_download_bytes=100,
+        )
+    assert not (ws / "data" / "stream.csv").exists()
+
+    # Uncompressed zip size exceeding cap
+    big_zip = io.BytesIO()
+    with zipfile.ZipFile(big_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        zf.writestr("huge.txt", b"a" * 5000)
+    with pytest.raises(ValueError, match="uncompressed size exceeds limit"):
+        prepare_dataset(
+            {"kind": "url", "url": "https://example.com/bomb.zip"},
+            ws,
+            session=_fake_session_for_bytes(big_zip.getvalue()),
+            max_download_bytes=10_000,
+            max_extract_bytes=1000,
+        )
+    assert not (ws / "data" / "huge.txt").exists()

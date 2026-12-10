@@ -18,6 +18,7 @@ from Engine.dataset_handler import prepare_dataset
 from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo, calculate_slots, detect_hardware
 from Engine.heartbeat import spawn_trial_heartbeat
+from Engine.identity import load_identity, save_identity
 
 logger = logging.getLogger("janus.worker.service")
 
@@ -92,13 +93,14 @@ class WorkerService:
             return dict(self.state)
 
     def register(self) -> tuple[str, str]:
-        """Register the worker using the configured enrolment token."""
+        """Register the worker using the configured enrolment token and persist identity."""
         worker_id, worker_token = self.client.register_worker(
             name=self.worker_name,
             hardware=self.hw,
             slots=self.slots,
             labels=self.labels,
         )
+        save_identity(self.settings.workspace_dir, worker_id, worker_token)
         self.worker_id = worker_id
         self._set_state(worker_id=worker_id)
         return worker_id, worker_token
@@ -107,11 +109,29 @@ class WorkerService:
         if self.client.worker_token and self.client.worker_id:
             self.worker_id = self.client.worker_id
             return
+
+        saved = load_identity(self.settings.workspace_dir)
+        if self.client.worker_token:
+            if saved is not None and not self.client.worker_id:
+                self.client.worker_id = saved.worker_id
+                self.worker_id = saved.worker_id
+                self._set_state(worker_id=saved.worker_id)
+            return
+
+        if saved is not None:
+            self.client.worker_id = saved.worker_id
+            self.client.worker_token = saved.worker_token
+            self.worker_id = saved.worker_id
+            self._set_state(worker_id=saved.worker_id)
+            return
+
         if self.client.enrolment_token:
             self.register()
             return
-        if not self.client.worker_token:
-            raise RuntimeError("JANUS_ENROLMENT_TOKEN or JANUS_WORKER_TOKEN must be configured")
+
+        raise RuntimeError(
+            "JANUS_ENROLMENT_TOKEN, JANUS_WORKER_TOKEN, or saved worker identity is required"
+        )
 
     def _maybe_send_worker_heartbeat(self, slots_free: int) -> None:
         if not self.client.worker_id:
