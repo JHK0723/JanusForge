@@ -141,7 +141,7 @@ Mission: the worker never trusts submitted code with the host, and the product i
 
 | ID | Task | Done when | Agent | Needs | Status |
 | --- | --- | --- | --- | --- | --- |
-| B8 | Docker sandbox | `sandbox/` runs a trial with network off, capabilities dropped, no-new-privileges, read-only root, limits, a non-root user, a timeout and only the allowed environment; escape tests (read env, open a socket, write outside the workspace, fork bomb, exceed memory) all fail safely | `sandbox-engineer` | B5 | todo |
+| B8 | Docker sandbox | `sandbox/` runs a trial with network off, capabilities dropped, no-new-privileges, read-only root, limits, a non-root user, a timeout and only the allowed environment; escape tests (read env, open a socket, write outside the workspace, fork bomb, exceed memory) all fail safely | `sandbox-engineer` | B5 | done |
 | B9 | Wire the sandbox into the worker | The worker runs every trial only through the sandbox; no `subprocess` of submitted code on the host | `worker-engineer` | B8 | todo |
 | B10 | Reproducibility bundle | The worker captures every field in `Contract.md` section 10 and sends it with the result | `worker-engineer` | B9 | todo |
 | B11 | Signed upload | The worker uploads artifacts through signed URLs; an upload failure reports `FAILED`, never `SUCCEEDED` | `worker-engineer` | A17 | todo |
