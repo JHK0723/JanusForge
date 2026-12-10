@@ -6,11 +6,12 @@ import contextlib
 import os
 import re
 import shutil
+import stat
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Iterable
 from pathlib import Path
 
 from sandbox.images import CURATED_IMAGES, validate_image
@@ -21,6 +22,7 @@ ALLOWED_ARTIFACT_EXTS = frozenset(
     {".png", ".jpg", ".jpeg", ".svg", ".gif", ".webp", ".log", ".txt"}
 )
 _SANDBOX_UID_GID = "65534:65534"
+MAX_STDOUT_BYTES = 10 * 1024 * 1024  # 10 MiB
 
 
 def _sandbox_user() -> str:
@@ -35,6 +37,10 @@ def _sandbox_user() -> str:
     return _SANDBOX_UID_GID
 
 
+def _docker_executable() -> str:
+    return shutil.which("docker") or "docker"
+
+
 def _docker_host_env() -> dict[str, str]:
     """Minimal host env for invoking docker CLI without leaking worker secrets."""
     env: dict[str, str] = {}
@@ -43,10 +49,6 @@ def _docker_host_env() -> dict[str, str]:
         if val is not None:
             env[key] = val
     return env
-
-
-def _docker_executable() -> str:
-    return shutil.which("docker") or "docker"
 
 
 def is_docker_available(timeout_s: float = 3.0) -> bool:
@@ -91,7 +93,7 @@ def build_docker_command(
 
     memory_mb = max(16, round(memory_gb * 1024))
     cmd = [
-        "docker",
+        _docker_executable(),
         "run",
         "--rm",
         "--init",
@@ -104,6 +106,8 @@ def build_docker_command(
         "--security-opt",
         "no-new-privileges:true",
         "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=256m",  # noqa: S108
         "--user",
         _sandbox_user(),
         "--cpus",
@@ -114,8 +118,8 @@ def build_docker_command(
         f"{memory_mb}m",
         "--pids-limit",
         str(pids),
-        "-v",
-        f"{workdir}:/workspace:rw",
+        "--mount",
+        f"type=bind,src={workdir},dst=/workspace",
         "-w",
         "/workspace",
     ]
@@ -126,8 +130,11 @@ def build_docker_command(
             raise ValueError(f"gpu_index must be >= 0, got {gpu_index}")
         cmd.extend(["--gpus", f"device={gpu_index}"])
 
+    env_vars = dict(spec["env"])
+    env_vars.setdefault("HOME", "/workspace")
+
     # Allow-list only: never pass the worker's own environment.
-    for key, value in spec["env"].items():
+    for key, value in env_vars.items():
         if "=" in key or "\n" in key or "\0" in key:
             raise ValueError(f"Invalid env var name: {key!r}")
         cmd.extend(["-e", f"{key}={value}"])
@@ -138,13 +145,34 @@ def build_docker_command(
 
 
 def _collect_artifacts(output_dir: Path) -> list[str]:
-    if not output_dir.is_dir():
+    """Collect regular, non-symlink, single-link allowed artifacts from output_dir."""
+    try:
+        dir_stat = output_dir.lstat()
+    except OSError:
         return []
-    return [
-        str(entry)
-        for entry in sorted(output_dir.iterdir())
-        if entry.is_file() and entry.suffix.lower() in ALLOWED_ARTIFACT_EXTS
-    ]
+
+    if stat.S_ISLNK(dir_stat.st_mode) or not stat.S_ISDIR(dir_stat.st_mode):
+        return []
+
+    real_output_dir = output_dir.resolve()
+    artifacts: list[str] = []
+    for entry in sorted(output_dir.iterdir()):
+        try:
+            entry_stat = entry.lstat()
+        except OSError:
+            continue
+        if stat.S_ISLNK(entry_stat.st_mode) or not stat.S_ISREG(entry_stat.st_mode):
+            continue
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        if reparse_flag and (getattr(entry_stat, "st_file_attributes", 0) & reparse_flag):
+            continue
+        if entry_stat.st_nlink > 1:
+            continue
+        if entry.resolve().parent != real_output_dir:
+            continue
+        if entry.suffix.lower() in ALLOWED_ARTIFACT_EXTS:
+            artifacts.append(str(entry))
+    return artifacts
 
 
 def _force_remove_container(container_name: str) -> None:
@@ -158,11 +186,18 @@ def _force_remove_container(container_name: str) -> None:
         )
 
 
+def _host_stdout_path(workdir: Path, container_name: str) -> Path:
+    """Place stdout log outside the bind-mounted workdir so trials cannot symlink it."""
+    parent = workdir.parent if workdir.parent.is_dir() else Path(tempfile.gettempdir())
+    return parent / f"{container_name}.stdout.log"
+
+
 def run_in_sandbox(
     spec: RunSpec,
     *,
     cancel_event: threading.Event | None = None,
     allowed_images: frozenset[str] = CURATED_IMAGES,
+    max_stdout_bytes: int = MAX_STDOUT_BYTES,
 ) -> RunResult:
     """Execute a trial inside a hardened Docker container and return RunResult."""
     container_name = f"janus-trial-{uuid.uuid4().hex[:12]}"
@@ -171,7 +206,7 @@ def run_in_sandbox(
     workdir = Path(spec["workdir"]).resolve()
     output_dir = workdir / "outputs"
     output_dir.mkdir(parents=True, exist_ok=True)
-    stdout_path = output_dir / "train.log"
+    stdout_path = _host_stdout_path(workdir, container_name)
 
     timeout_s = float(spec["limits"]["timeout_s"])
     t0 = time.monotonic()
@@ -181,7 +216,34 @@ def run_in_sandbox(
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
+
+    last_metric: list[float | None] = [None]
+
+    def _drain_stdout() -> None:
+        if process.stdout is None:
+            return
+        bytes_written = 0
+        truncated = False
+        with stdout_path.open("w", encoding="utf-8") as log_file:
+            for line in process.stdout:
+                match = METRIC_PATTERN.search(line)
+                if match:
+                    with contextlib.suppress(ValueError):
+                        last_metric[0] = float(match.group(1))
+                if not truncated:
+                    encoded_len = len(line.encode("utf-8", errors="replace"))
+                    if bytes_written + encoded_len <= max_stdout_bytes:
+                        log_file.write(line)
+                        bytes_written += encoded_len
+                    else:
+                        log_file.write("\n[log truncated after max size]\n")
+                        truncated = True
+
+    reader = threading.Thread(target=_drain_stdout, daemon=True)
+    reader.start()
 
     timed_out = False
     cancelled = False
@@ -199,30 +261,21 @@ def run_in_sandbox(
         time.sleep(0.05)
 
     try:
-        raw_output, _ = process.communicate(timeout=5)
+        process.wait(timeout=5)
     except subprocess.TimeoutExpired:
         _force_remove_container(container_name)
         process.kill()
-        raw_output, _ = process.communicate()
+        process.wait()
 
+    reader.join(timeout=5)
     duration_s = round(max(0.0, time.monotonic() - t0), 3)
-    output_text = raw_output or ""
-    stdout_path.write_text(output_text, encoding="utf-8")
 
-    last_metric: float | None = None
-    if not timed_out and not cancelled:
-        lines: Iterable[str] = output_text.splitlines()
-        for line in lines:
-            match = METRIC_PATTERN.search(line)
-            if match:
-                with contextlib.suppress(ValueError):
-                    last_metric = float(match.group(1))
-
+    metric = None if (timed_out or cancelled) else last_metric[0]
     exit_code = process.returncode if process.returncode is not None else -1
     return RunResult(
         exit_code=exit_code,
         timed_out=timed_out,
-        metric=last_metric,
+        metric=metric,
         stdout_path=str(stdout_path),
         artifacts=_collect_artifacts(output_dir),
         duration_s=duration_s,

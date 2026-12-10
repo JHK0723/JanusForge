@@ -36,7 +36,7 @@ def _require_docker() -> None:
 
 
 def _run_script(
-    tmp_path: Path,
+    workdir: Path,
     script: str,
     *,
     memory_gb: float = 0.25,
@@ -44,10 +44,11 @@ def _run_script(
     timeout_s: int = 15,
     env: dict[str, str] | None = None,
 ) -> tuple[dict[str, object], str]:
-    (tmp_path / "train.py").write_text(script, encoding="utf-8")
+    workdir.mkdir(parents=True, exist_ok=True)
+    (workdir / "train.py").write_text(script, encoding="utf-8")
     spec: RunSpec = {
         "image": SANDBOX_TEST_IMAGE,
-        "workdir": str(tmp_path),
+        "workdir": str(workdir),
         "command": ["python", "train.py"],
         "env": env or {"JANUS_TRIAL_PARAMS": '{"lr": 0.01}'},
         "limits": {
@@ -64,6 +65,7 @@ def _run_script(
 
 
 def test_sandbox_happy_path_non_root_and_artifacts(tmp_path: Path) -> None:
+    workdir = tmp_path / "trial"
     script = (
         "import os, pathlib\n"
         "assert os.getuid() != 0\n"
@@ -73,11 +75,20 @@ def test_sandbox_happy_path_non_root_and_artifacts(tmp_path: Path) -> None:
         "(out / 'result.txt').write_text('ok', encoding='utf-8')\n"
         "print('METRIC=0.875')\n"
     )
-    res, log = _run_script(tmp_path, script)
+    res, log = _run_script(workdir, script)
     assert res["exit_code"] == 0, log
     assert res["timed_out"] is False
     assert res["metric"] == pytest.approx(0.875)
     assert any(p.endswith("result.txt") for p in res["artifacts"])  # type: ignore[attr-defined]
+
+
+def test_sandbox_drains_chatty_output_without_deadlock(tmp_path: Path) -> None:
+    workdir = tmp_path / "trial"
+    script = "for i in range(15000):\n    print('step', i, 'x' * 80)\nprint('METRIC=0.95')\n"
+    res, log = _run_script(workdir, script, timeout_s=15)
+    assert res["exit_code"] == 0, log
+    assert res["timed_out"] is False
+    assert res["metric"] == pytest.approx(0.95)
 
 
 def test_escape_cannot_read_worker_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -89,7 +100,7 @@ def test_escape_cannot_read_worker_env(tmp_path: Path, monkeypatch: pytest.Monke
         "assert 'SUPABASE_SERVICE_KEY' not in os.environ\n"
         "print('METRIC=1.0')\n"
     )
-    res, log = _run_script(tmp_path, script)
+    res, log = _run_script(tmp_path / "trial", script)
     assert res["exit_code"] == 0, log
 
 
@@ -105,14 +116,14 @@ def test_escape_cannot_open_network_socket(tmp_path: Path) -> None:
         "else:\n"
         "    raise AssertionError('Outbound network connection succeeded')\n"
     )
-    res, log = _run_script(tmp_path, script)
+    res, log = _run_script(tmp_path / "trial", script)
     assert res["exit_code"] == 0, log
     assert "NETWORK_BLOCKED" in log
 
 
 def test_escape_cannot_write_outside_workspace(tmp_path: Path) -> None:
     script = (
-        "for target in ('/etc/janus_escape', '/tmp/janus_escape', '/var/tmp/janus_escape'):\n"
+        "for target in ('/etc/janus_escape', '/var/tmp/janus_escape'):\n"
         "    try:\n"
         "        with open(target, 'w', encoding='utf-8') as f:\n"
         "            f.write('pwned')\n"
@@ -121,8 +132,30 @@ def test_escape_cannot_write_outside_workspace(tmp_path: Path) -> None:
         "    raise AssertionError(f'Wrote outside workspace: {target}')\n"
         "print('METRIC=1.0')\n"
     )
-    res, log = _run_script(tmp_path, script)
+    res, log = _run_script(tmp_path / "trial", script)
     assert res["exit_code"] == 0, log
+
+
+def test_escape_symlinks_cannot_read_or_overwrite_host_files(tmp_path: Path) -> None:
+    host_target = tmp_path / "host_target.txt"
+    host_target.write_text("ORIGINAL", encoding="utf-8")
+    workdir = tmp_path / "trial"
+
+    script = (
+        "import os, pathlib\n"
+        "out = pathlib.Path('/workspace/outputs')\n"
+        "out.mkdir(exist_ok=True)\n"
+        "os.symlink('/etc/passwd', out / 'leak.txt')\n"
+        "os.symlink('../host_target.txt', out / 'train.log')\n"
+        "(out / 'good.txt').write_text('clean', encoding='utf-8')\n"
+        "print('METRIC=1.0')\n"
+    )
+    res, log = _run_script(workdir, script)
+    assert res["exit_code"] == 0, log
+    assert host_target.read_text(encoding="utf-8") == "ORIGINAL"
+    assert Path(str(res["stdout_path"])).parent != workdir
+    artifacts = [Path(p).name for p in res["artifacts"]]  # type: ignore[attr-defined]
+    assert artifacts == ["good.txt"]
 
 
 def test_escape_fork_bomb_hits_pids_limit(tmp_path: Path) -> None:
@@ -141,7 +174,7 @@ def test_escape_fork_bomb_hits_pids_limit(tmp_path: Path) -> None:
         "else:\n"
         "    raise AssertionError('Fork bomb was not stopped by pids limit')\n"
     )
-    res, log = _run_script(tmp_path, script, pids=12, timeout_s=10)
+    res, log = _run_script(tmp_path / "trial", script, pids=12, timeout_s=10)
     assert res["exit_code"] == 0, log
     assert "PIDS_LIMITED" in log
 
@@ -150,12 +183,12 @@ def test_escape_exceed_memory_is_killed(tmp_path: Path) -> None:
     script = (
         "print('ALLOCATING', flush=True)\nbuf = bytearray(256 * 1024 * 1024)\nprint(len(buf))\n"
     )
-    res, log = _run_script(tmp_path, script, memory_gb=0.064, timeout_s=15)
+    res, log = _run_script(tmp_path / "trial", script, memory_gb=0.064, timeout_s=15)
     assert res["exit_code"] != 0
     assert "ALLOCATING" in log
 
 
 def test_sandbox_enforces_hard_timeout(tmp_path: Path) -> None:
     script = "import time\ntime.sleep(30)\n"
-    res, _ = _run_script(tmp_path, script, timeout_s=2)
+    res, _ = _run_script(tmp_path / "trial", script, timeout_s=2)
     assert res["timed_out"] is True
