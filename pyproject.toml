@@ -83,6 +83,7 @@ files = [
     "Engine/main.py",
     "Engine/worker_loop.py",
     "Engine/worker_service.py",
+    "sandbox",
     "tests",
 ]
 
