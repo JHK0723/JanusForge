@@ -6,6 +6,7 @@ import io
 import os
 import socket
 import stat
+import subprocess
 import threading
 import time
 import zipfile
@@ -42,6 +43,7 @@ from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo
 from Engine.identity import identity_path, load_identity
 from Engine.worker_service import WorkerService
+from sandbox import RunResult, RunSpec
 
 
 class _TestClientAdapter(requests.adapters.BaseAdapter):
@@ -114,8 +116,9 @@ def _sample_hw() -> HardwareInfo:
     }
 
 
-def _script_executor(script: str) -> Any:
-    """Test helper placing train.py in workspace directly (never via assignment)."""
+def _script_executor(script: str, monkeypatch: pytest.MonkeyPatch | None = None) -> Any:
+    """Test helper simulating run_in_sandbox in-process for unit tests without Docker."""
+    del monkeypatch
 
     def _run(
         assignment: Mapping[str, Any],
@@ -127,14 +130,73 @@ def _script_executor(script: str) -> Any:
     ) -> TrialExecutionResult:
         workspace.mkdir(parents=True, exist_ok=True)
         (workspace / "train.py").write_text(script, encoding="utf-8")
-        return execute_trial(
-            assignment,
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-            allow_host_exec=True,
-        )
+
+        def _fake_sandbox(
+            spec: RunSpec,
+            *,
+            cancel_event: threading.Event | None = None,
+            **_kwargs: Any,
+        ) -> RunResult:
+            wd = Path(spec["workdir"])
+            out_dir = wd / "outputs"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            (wd / "data").mkdir(parents=True, exist_ok=True)
+            env = {
+                **{
+                    k: v
+                    for k, v in os.environ.items()
+                    if k in {"PATH", "SYSTEMROOT", "TEMP", "TMP"}
+                },
+                **spec["env"],
+                "DATA_PATH": str(wd / "data"),
+                "OUTPUT_DIR": str(out_dir),
+            }
+            import sys
+
+            proc = subprocess.Popen(
+                [sys.executable, "train.py"],
+                cwd=str(wd),
+                env=env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            while proc.poll() is None:
+                if cancel_event is not None and cancel_event.is_set():
+                    proc.terminate()
+                    break
+                time.sleep(0.02)
+            out, _ = proc.communicate(timeout=5)
+            log_path = wd.parent / f"{wd.name}.stdout.log"
+            log_path.write_text(out or "", encoding="utf-8")
+            metric: float | None = None
+            for line in (out or "").splitlines():
+                if line.startswith("METRIC="):
+                    metric = float(line.split("=", 1)[1])
+            artifacts = [str(p) for p in sorted(out_dir.iterdir()) if p.is_file()]
+            return RunResult(
+                exit_code=proc.returncode or 0,
+                timed_out=False,
+                metric=metric,
+                stdout_path=str(log_path),
+                artifacts=artifacts,
+                duration_s=0.01,
+            )
+
+        import Engine.executor as ex_mod
+
+        orig = ex_mod.run_in_sandbox
+        ex_mod.run_in_sandbox = _fake_sandbox
+        try:
+            return execute_trial(
+                assignment,
+                workspace,
+                hardware,
+                cancel_event=cancel_event,
+                dataset_sha256=dataset_sha256,
+            )
+        finally:
+            ex_mod.run_in_sandbox = orig
 
     return _run
 
@@ -197,13 +259,23 @@ def test_auth_and_fencing_errors_from_mock(tmp_path: Path) -> None:
         )
 
 
-def test_execute_trial_refuses_host_exec_by_default_and_ignores_code_string(
+def test_execute_trial_uses_sandbox_only_and_ignores_code_string(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("JANUS_ALLOW_HOST_EXEC", raising=False)
+    import Engine.executor as ex_mod
+
+    assert "subprocess" not in ex_mod.__dict__
     ws = tmp_path / "ws"
     ws.mkdir()
     marker = tmp_path / "pwned.txt"
+    called = False
+
+    def _should_not_run(*_a: Any, **_kw: Any) -> RunResult:
+        nonlocal called
+        called = True
+        raise AssertionError("run_in_sandbox should not run without train.py")
+
+    monkeypatch.setattr(ex_mod, "run_in_sandbox", _should_not_run)
     assignment = {
         "trial_id": str(TRIAL_ID),
         "attempt": CURRENT_ATTEMPT,
@@ -213,16 +285,11 @@ def test_execute_trial_refuses_host_exec_by_default_and_ignores_code_string(
         "limits": {"timeout_s": 5},
     }
 
-    res_default = execute_trial(assignment, ws, _sample_hw())
-    assert res_default.ok is False
-    assert "Host execution is disabled" in (res_default.error or "")
-    assert not (ws / "train.py").exists()
-    assert not marker.exists()
-
-    # Even with allow_host_exec=True, code_string in assignment is ignored.
-    res_no_file = execute_trial(assignment, ws, _sample_hw(), allow_host_exec=True)
+    res_no_file = execute_trial(assignment, ws, _sample_hw())
     assert res_no_file.ok is False
     assert "Trial code not present" in (res_no_file.error or "")
+    assert not called
+    assert not (ws / "train.py").exists()
     assert not marker.exists()
 
 

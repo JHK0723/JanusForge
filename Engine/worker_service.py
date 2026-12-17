@@ -19,6 +19,7 @@ from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo, calculate_slots, detect_hardware
 from Engine.heartbeat import spawn_trial_heartbeat
 from Engine.identity import load_identity, save_identity
+from sandbox import is_docker_available
 
 logger = logging.getLogger("janus.worker.service")
 
@@ -172,6 +173,7 @@ class WorkerService:
             on_heartbeat=lambda _exp: self._set_state(last_heartbeat=time.time()),
             on_fencing_error=_on_fenced,
         )
+        stdout_path: Path | None = None
 
         try:
             dataset_sha256 = self.dataset_fetcher(assignment.get("dataset_ref"), workspace)
@@ -186,6 +188,7 @@ class WorkerService:
                 cancel_event=cancel_event,
                 dataset_sha256=dataset_sha256,
             )
+            stdout_path = result.stdout_path
 
             if fencing_errors or result.aborted or cancel_event.is_set():
                 self._set_state(phase="FENCED", message=f"Discarded fenced trial {trial_id}")
@@ -267,6 +270,8 @@ class WorkerService:
             hb_stop.set()
             hb_thread.join(timeout=2.0)
             shutil.rmtree(workspace, ignore_errors=True)
+            if stdout_path is not None:
+                stdout_path.unlink(missing_ok=True)
             self._set_state(current_trial_id=None)
 
     def _report_failure(
@@ -291,6 +296,13 @@ class WorkerService:
 
     def run_once(self, *, claim_wait_s: int = 20) -> bool:
         """Run one claim-and-execute cycle. Returns True if a trial was claimed."""
+        if self.executor is execute_trial and not is_docker_available():
+            logger.error("Docker daemon is unavailable; skipping trial claim")
+            self._set_state(
+                phase="ERROR",
+                message="Docker daemon unavailable; waiting before claiming",
+            )
+            return False
         self._maybe_send_worker_heartbeat(slots_free=self.slots)
         assignment = self.client.claim_trial(slots_free=self.slots, wait=claim_wait_s)
         if assignment is None:
