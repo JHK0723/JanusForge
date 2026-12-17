@@ -5,10 +5,35 @@ from __future__ import annotations
 import logging
 import threading
 from collections.abc import Callable
+from datetime import UTC, datetime
 
 from Engine.backend_client import BackendClient, FencingError
 
 logger = logging.getLogger("janus.worker.heartbeat")
+
+
+def compute_heartbeat_interval(
+    lease_expires_at: str | None,
+    *,
+    max_interval_s: float = 15.0,
+    min_interval_s: float = 0.5,
+    now: datetime | None = None,
+) -> float:
+    """Choose a heartbeat interval (~1/3 of remaining lease) bounded by [min, max]."""
+    if not lease_expires_at:
+        return max_interval_s
+    try:
+        parsed = datetime.fromisoformat(lease_expires_at.replace("Z", "+00:00"))
+    except ValueError:
+        return max_interval_s
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+
+    current = now or datetime.now(UTC)
+    remaining_s = (parsed - current).total_seconds()
+    if remaining_s <= 0:
+        return max_interval_s
+    return max(min_interval_s, min(max_interval_s, remaining_s / 3.0))
 
 
 def spawn_trial_heartbeat(
