@@ -69,7 +69,7 @@ Mission: the server is correct under concurrency and failure, can be seen into, 
 | A10 | Outbox, relay and queues | State changes write `outbox` rows in the same transaction; the relay publishes with confirms; `infra/rabbitmq/definitions.json` loads; consumers are idempotent on `event_id` | `messaging-engineer` | A2 | todo |
 | A11b | Inline events mode | `EVENTS_MODE=inline` runs the same handlers inside the API process after commit and from a periodic trigger; the same tests pass in both modes | `messaging-engineer` | A11 | todo |
 | A11 | Results consumer and dead-letter | `trial.finished` is processed; a message that always fails ends in the dead-letter queue after capped retries | `messaging-engineer` | A10 | todo |
-| A12 | Study API and strategy call site | `POST /v1/studies`, list and read work; the consumer calls `SearchStrategy.propose` to insert trials | `api-engineer` | A8, B4 | todo |
+| A12 | Study API and strategy call site | `POST /v1/studies`, list and read work; the consumer calls `SearchStrategy.propose` to insert trials | `api-engineer` | A8, B4 | done |
 | A12b | Worker simulator | `simulator/` runs N fake workers that claim, heartbeat and report, with configurable failure | `load-test-engineer` | A8 | todo |
 
 **Gate:** a crashed simulated worker's trial finishes on another worker, with no manual step.

@@ -17,6 +17,7 @@ from fastapi import FastAPI, Query, Request, Response
 from Backend.api.app_info import API_DESCRIPTION, API_TITLE, API_VERSION
 from Backend.api.errors import ApiError, install_error_handlers
 from Backend.api.request_id import RequestIdMiddleware
+from Backend.api.study_api import studies
 from Backend.api.worker_api import (
     LEASE_SECONDS,
     WorkerApiState,
@@ -62,6 +63,8 @@ def create_app(
     store: ArtifactStore | None = None,
     lease_seconds: int = LEASE_SECONDS,
     claim_poll_seconds: float = 1.0,
+    jwt_secret: str | None = None,
+    events_mode: str | None = None,
 ) -> FastAPI:
     artifact_store = store if store is not None else DevArtifactStore()
 
@@ -70,6 +73,9 @@ def create_app(
         url = database_url or os.environ.get("DATABASE_URL")
         if not url:
             raise RuntimeError("DATABASE_URL is not set")
+        mode = events_mode or os.environ.get("EVENTS_MODE", "inline")
+        if mode not in ("inline", "rabbitmq"):
+            raise RuntimeError(f"EVENTS_MODE must be inline or rabbitmq, got {mode!r}")
         pool = make_pool(url)
         pool.open()
         app.state.worker_api = WorkerApiState(
@@ -77,7 +83,9 @@ def create_app(
             store=artifact_store,
             lease_seconds=lease_seconds,
             claim_poll_seconds=claim_poll_seconds,
+            events_inline=mode == "inline",
         )
+        app.state.jwt_secret = jwt_secret or os.environ.get("SUPABASE_JWT_SECRET")
         try:
             yield
         finally:
@@ -93,6 +101,7 @@ def create_app(
     install_error_handlers(app)
     app.include_router(workers)
     app.include_router(trials)
+    app.include_router(studies)
     if isinstance(artifact_store, DevArtifactStore):
         _install_dev_storage(app, artifact_store)
     return app

@@ -11,6 +11,7 @@ dependencies = [
     "requests>=2.31",
     "psutil>=5.9",
     "psycopg[binary,pool]>=3.2",
+    "pyjwt>=2.8",
 ]
 
 [dependency-groups]
@@ -67,6 +68,8 @@ files = [
     "Backend/api",
     "Backend/main.py",
     "Backend/storage.py",
+    "Backend/events",
+    "Backend/studies",
     "Backend/mock",
     "Backend/search",
     "Backend/tools",
