@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import stat
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
@@ -243,17 +245,30 @@ class BackendClient:
 
     def upload_artifact(self, trial_id: str, attempt: int, file_path: Path) -> str:
         """Request a signed upload URL and PUT file bytes to it. Returns storage path."""
-        size_bytes = file_path.stat().st_size
-        upload_meta = self.request_upload_url(
-            trial_id=trial_id,
-            attempt=attempt,
-            name=file_path.name,
-            size_bytes=size_bytes,
-        )
-        url = str(upload_meta["url"])
-        storage_path = str(upload_meta["path"])
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
-            with file_path.open("rb") as handle:
+            fd = os.open(file_path, flags)
+        except OSError as exc:
+            raise UploadError(f"Cannot open artifact {file_path.name}: {exc}") from exc
+
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
+                raise UploadError(f"Refusing non-regular or hardlinked artifact {file_path.name}")
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            if reparse_flag and (getattr(st, "st_file_attributes", 0) & reparse_flag):
+                raise UploadError(f"Refusing reparse-point artifact {file_path.name}")
+            size_bytes = st.st_size
+            upload_meta = self.request_upload_url(
+                trial_id=trial_id,
+                attempt=attempt,
+                name=file_path.name,
+                size_bytes=size_bytes,
+            )
+            url = str(upload_meta["url"])
+            storage_path = str(upload_meta["path"])
+            with os.fdopen(fd, "rb") as handle:
+                fd = -1
                 put_response = self.session.put(
                     url,
                     data=handle,
@@ -262,6 +277,9 @@ class BackendClient:
                 )
         except requests.RequestException as exc:
             raise UploadError(f"Failed uploading {file_path.name}: {exc}") from exc
+        finally:
+            if fd != -1:
+                os.close(fd)
 
         if put_response.status_code >= 400:
             raise UploadError(f"Failed uploading {file_path.name}: HTTP {put_response.status_code}")

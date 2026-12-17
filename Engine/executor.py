@@ -1,17 +1,13 @@
-"""Trial execution and reproducibility bundle assembly for the worker."""
+"""Trial execution through the Docker sandbox and reproducibility bundle assembly."""
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
 import os
 import platform
 import re
-import subprocess
-import sys
 import threading
-import time
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from Engine.hardware import HardwareInfo
+from sandbox import RunSpec
+from sandbox import run_in_sandbox as run_in_sandbox
 
 METRIC_PATTERN = re.compile(r"METRIC\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)")
 ALLOWED_ARTIFACT_EXTS = {
@@ -31,6 +29,7 @@ ALLOWED_ARTIFACT_EXTS = {
     ".log",
     ".txt",
 }
+_DEFAULT_PIDS_LIMIT = 64
 
 
 def _build_trial_env(
@@ -39,22 +38,18 @@ def _build_trial_env(
     trial_params: Mapping[str, Any],
     trial_number: int,
 ) -> dict[str, str]:
-    """Build an allow-listed environment for the trial subprocess."""
-    env: dict[str, str] = {}
-    for key in ("PATH", "SYSTEMROOT", "TEMP", "TMP"):
-        val = os.environ.get(key)
-        if val is not None:
-            env[key] = val
-    env["DATA_PATH"] = data_path
-    env["OUTPUT_DIR"] = output_dir
-    env["JANUS_TRIAL_PARAMS"] = json.dumps(dict(trial_params or {}))
-    env["JANUS_TRIAL_NUMBER"] = str(trial_number)
-    return env
+    """Build an allow-listed environment for the sandboxed trial container."""
+    return {
+        "DATA_PATH": data_path,
+        "OUTPUT_DIR": output_dir,
+        "JANUS_TRIAL_PARAMS": json.dumps(dict(trial_params or {})),
+        "JANUS_TRIAL_NUMBER": str(trial_number),
+    }
 
 
 @dataclass(frozen=True)
 class TrialExecutionResult:
-    """Outcome of running a single trial locally."""
+    """Outcome of running a single trial inside the sandbox."""
 
     ok: bool
     metric: float | None
@@ -63,6 +58,7 @@ class TrialExecutionResult:
     bundle: dict[str, Any] | None
     gpu_seconds: float
     aborted: bool = False
+    stdout_path: Path | None = None
 
 
 def _sha256_file(path: Path) -> str:
@@ -71,16 +67,6 @@ def _sha256_file(path: Path) -> str:
         for chunk in iter(lambda: handle.read(65536), b""):
             digest.update(chunk)
     return digest.hexdigest()
-
-
-def _collect_artifacts(output_dir: Path) -> list[Path]:
-    if not output_dir.is_dir():
-        return []
-    artifacts: list[Path] = []
-    for entry in sorted(output_dir.iterdir()):
-        if entry.is_file() and entry.suffix.lower() in ALLOWED_ARTIFACT_EXTS:
-            artifacts.append(entry)
-    return artifacts
 
 
 def build_repro_bundle(
@@ -97,7 +83,7 @@ def build_repro_bundle(
     gpu_name = gpus[0]["name"] if gpus else None
     return {
         "code_sha256": code_sha256,
-        "image_digest": str(assignment.get("image") or "host-python"),
+        "image_digest": str(assignment.get("image") or "python:3.12-slim"),
         "dataset_sha256": dataset_sha256,
         "seed": int(assignment.get("seed", 0)),
         "params": dict(assignment.get("params") or {}),
@@ -120,35 +106,15 @@ def execute_trial(
     *,
     cancel_event: threading.Event | None = None,
     dataset_sha256: str = "",
-    allow_host_exec: bool | None = None,
 ) -> TrialExecutionResult:
-    """Run train.py inside workspace and collect metric, artifacts, and bundle.
+    """Run train.py inside the Docker sandbox and collect metric, artifacts, and bundle.
 
-    Host subprocess execution is disabled by default until the Docker sandbox
-    (B8/B9) lands; pass allow_host_exec=True or set JANUS_ALLOW_HOST_EXEC=1
-    only for trusted local tests. Never executes code fields from assignment.
+    Never runs submitted code on the host and never executes code fields from
+    assignment.
     """
-    host_exec_allowed = (
-        os.getenv("JANUS_ALLOW_HOST_EXEC") == "1" if allow_host_exec is None else allow_host_exec
-    )
-    if not host_exec_allowed:
-        return TrialExecutionResult(
-            ok=False,
-            metric=None,
-            error=(
-                "Host execution is disabled until the Docker sandbox (B8/B9) lands; "
-                "set JANUS_ALLOW_HOST_EXEC=1 only for trusted local tests"
-            ),
-            artifacts=[],
-            bundle=None,
-            gpu_seconds=0.0,
-        )
-
     workspace.mkdir(parents=True, exist_ok=True)
-    data_dir = workspace / "data"
-    data_dir.mkdir(parents=True, exist_ok=True)
-    output_dir = workspace / "outputs"
-    output_dir.mkdir(parents=True, exist_ok=True)
+    (workspace / "data").mkdir(parents=True, exist_ok=True)
+    (workspace / "outputs").mkdir(parents=True, exist_ok=True)
     script_path = workspace / "train.py"
 
     if not script_path.is_file():
@@ -164,54 +130,38 @@ def execute_trial(
     code_sha256 = _sha256_file(script_path)
     params = dict(assignment.get("params") or {})
     attempt = int(assignment.get("attempt", 1))
-    limits = assignment.get("limits") or {}
-    timeout_s = float(limits.get("timeout_s") or 3600)
+    limits_raw = assignment.get("limits") or {}
+    requirements = assignment.get("requirements") or {}
+    gpus = hardware.get("gpus") or []
+    requires_gpu = bool(requirements.get("requires_gpu", False))
+    gpu_index = gpus[0]["index"] if (gpus and requires_gpu) else None
 
-    env = _build_trial_env(str(data_dir.resolve()), str(output_dir.resolve()), params, attempt)
+    env = _build_trial_env("/workspace/data", "/workspace/outputs", params, attempt)
     env["JANUS_SEED"] = str(int(assignment.get("seed", 0)))
-    python_exec = os.getenv("JANUS_PYTHON_EXECUTABLE") or sys.executable
+
+    spec: RunSpec = {
+        "image": str(assignment.get("image") or "python:3.12-slim"),
+        "workdir": str(workspace.resolve()),
+        "command": ["python", "train.py"],
+        "env": env,
+        "limits": {
+            "cpus": float(limits_raw.get("cpus") or 1.0),
+            "memory_gb": float(limits_raw.get("memory_gb") or 1.0),
+            "pids": int(limits_raw.get("pids") or _DEFAULT_PIDS_LIMIT),
+            "timeout_s": int(limits_raw.get("timeout_s") or 3600),
+        },
+        "gpu_index": gpu_index,
+    }
 
     started_at = datetime.now(UTC)
-    t0 = time.monotonic()
-    # Replaced by Docker sandbox runner in B8/B9.
-    process = subprocess.Popen(  # noqa: S603
-        [python_exec, "train.py"],
-        cwd=str(workspace.resolve()),
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-
-    stdout_chunks: list[str] = []
-    aborted = False
-    timed_out = False
-
-    while process.poll() is None:
-        if cancel_event is not None and cancel_event.is_set():
-            aborted = True
-            process.terminate()
-            break
-        if time.monotonic() - t0 > timeout_s:
-            timed_out = True
-            process.terminate()
-            break
-        time.sleep(0.05)
-
-    try:
-        remaining_out, _ = process.communicate(timeout=5)
-    except subprocess.TimeoutExpired:
-        process.kill()
-        remaining_out, _ = process.communicate()
-    if remaining_out:
-        stdout_chunks.append(remaining_out)
-
+    run_res = run_in_sandbox(spec, cancel_event=cancel_event)
     finished_at = datetime.now(UTC)
-    duration_s = max(0.0, time.monotonic() - t0)
-    # Wall-clock proxy on GPU hosts until B9 tracks per-trial GPU allocation.
-    gpu_seconds = round(duration_s, 3) if hardware.get("gpus") else 0.0
 
-    if aborted:
+    stdout_path = Path(run_res["stdout_path"]) if run_res["stdout_path"] else None
+    duration_s = float(run_res["duration_s"])
+    gpu_seconds = round(duration_s, 3) if gpu_index is not None else 0.0
+
+    if cancel_event is not None and cancel_event.is_set():
         return TrialExecutionResult(
             ok=False,
             metric=None,
@@ -220,47 +170,45 @@ def execute_trial(
             bundle=None,
             gpu_seconds=gpu_seconds,
             aborted=True,
+            stdout_path=stdout_path,
         )
 
-    full_output = "".join(stdout_chunks)
-    log_path = output_dir / "train.log"
-    log_path.write_text(full_output, encoding="utf-8")
+    artifacts = [Path(p) for p in run_res["artifacts"]]
+    if stdout_path is not None and stdout_path.is_file():
+        artifacts.append(stdout_path)
 
-    if timed_out:
+    if run_res["timed_out"]:
         return TrialExecutionResult(
             ok=False,
             metric=None,
-            error=f"Trial timed out after {timeout_s}s",
-            artifacts=_collect_artifacts(output_dir),
+            error=f"Trial timed out after {spec['limits']['timeout_s']}s",
+            artifacts=artifacts,
             bundle=None,
             gpu_seconds=gpu_seconds,
+            stdout_path=stdout_path,
         )
 
-    if process.returncode != 0:
+    if run_res["exit_code"] != 0:
         return TrialExecutionResult(
             ok=False,
             metric=None,
-            error=f"Training exited with code {process.returncode}",
-            artifacts=_collect_artifacts(output_dir),
+            error=f"Training exited with code {run_res['exit_code']}",
+            artifacts=artifacts,
             bundle=None,
             gpu_seconds=gpu_seconds,
+            stdout_path=stdout_path,
         )
 
-    last_metric: float | None = None
-    for line in full_output.splitlines():
-        match = METRIC_PATTERN.search(line)
-        if match:
-            with contextlib.suppress(ValueError):
-                last_metric = float(match.group(1))
-
-    if last_metric is None:
+    metric = run_res["metric"]
+    if metric is None:
         return TrialExecutionResult(
             ok=False,
             metric=None,
             error="No METRIC=<float> found in stdout",
-            artifacts=_collect_artifacts(output_dir),
+            artifacts=artifacts,
             bundle=None,
             gpu_seconds=gpu_seconds,
+            stdout_path=stdout_path,
         )
 
     bundle = build_repro_bundle(
@@ -273,11 +221,12 @@ def execute_trial(
     )
     return TrialExecutionResult(
         ok=True,
-        metric=last_metric,
+        metric=metric,
         error=None,
-        artifacts=_collect_artifacts(output_dir),
+        artifacts=artifacts,
         bundle=bundle,
         gpu_seconds=gpu_seconds,
+        stdout_path=stdout_path,
     )
 
 
