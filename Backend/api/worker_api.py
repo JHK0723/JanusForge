@@ -21,13 +21,11 @@ import math
 import re
 import secrets
 import time
-import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from fastapi.security import HTTPAuthorizationCredentials
 from psycopg import Connection
@@ -55,6 +53,8 @@ from Backend.api.worker_schemas import (
     UploadUrlResponse,
     WorkerHeartbeatRequest,
 )
+from Backend.events.handlers import on_trial_finished
+from Backend.events.outbox import write_outbox
 from Backend.storage import ArtifactStore
 
 LEASE_SECONDS = 60
@@ -86,6 +86,7 @@ class WorkerApiState:
     store: ArtifactStore
     lease_seconds: int = LEASE_SECONDS
     claim_poll_seconds: float = 1.0
+    events_inline: bool = True
 
 
 def _state(request: Request) -> WorkerApiState:
@@ -386,9 +387,16 @@ def _check_result_body(trial_id: UUID, body: ResultRequest) -> None:
     responses=error_responses(401, 404, 409, 422),
     summary="Report the outcome of a trial attempt",
 )
-def trial_result(trial_id: UUID, body: ResultRequest, request: Request, worker: Worker) -> Response:
+def trial_result(
+    trial_id: UUID,
+    body: ResultRequest,
+    request: Request,
+    worker: Worker,
+    background: BackgroundTasks,
+) -> Response:
     _check_result_body(trial_id, body)
-    with _state(request).pool.connection() as conn:
+    state = _state(request)
+    with state.pool.connection() as conn:
         row = _lock_trial(conn, trial_id, worker)
         if row["status"] in ("SUCCEEDED", "FAILED"):
             # Already stored: a retry of the same attempt by the same worker is a
@@ -415,31 +423,25 @@ def trial_result(trial_id: UUID, body: ResultRequest, request: Request, worker: 
                 "artifacts": Jsonb(body.artifacts),
             },
         )
-        event_id = uuid.uuid4()
-        envelope = {
-            "event_id": str(event_id),
-            "type": "trial.finished",
-            "occurred_at": datetime.now(UTC).isoformat(),
-            "request_id": get_request_id(request),
-            "team_id": str(row["team_id"]),
-            "study_id": str(row["study_id"]),
-            "trial_id": str(trial_id),
-            "attempt": body.attempt,
-            "payload": {
+        # Same transaction as the status change (CLAUDE.md hard rule 7).
+        write_outbox(
+            conn,
+            routing_key="trial.finished",
+            team_id=row["team_id"],
+            study_id=row["study_id"],
+            trial_id=trial_id,
+            attempt=body.attempt,
+            payload={
                 "status": body.status,
                 "metric": body.metric,
                 "gpu_seconds": body.gpu_seconds,
                 "worker_id": str(worker.worker_id),
             },
-        }
-        # Same transaction as the status change (CLAUDE.md hard rule 7).
-        conn.execute(
-            """
-            insert into outbox (event_id, team_id, routing_key, envelope)
-            values (%s, %s, 'trial.finished', %s)
-            """,
-            (event_id, row["team_id"], Jsonb(envelope)),
+            request_id=get_request_id(request),
         )
+    if state.events_inline:
+        # EVENTS_MODE=inline: run the strategy handler after the commit.
+        background.add_task(on_trial_finished, state.pool, row["study_id"], get_request_id(request))
     return Response(status_code=204)
 
 

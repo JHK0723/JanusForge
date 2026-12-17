@@ -450,6 +450,235 @@
           }
         }
       }
+    },
+    "/v1/studies": {
+      "post": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Create a study and queue its first trials",
+        "operationId": "create_study_v1_studies_post",
+        "security": [
+          {
+            "SupabaseJWT": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StudyCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Study"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "List the team's studies, newest first",
+        "operationId": "list_studies_v1_studies_get",
+        "security": [
+          {
+            "SupabaseJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudyList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/studies/{study_id}": {
+      "get": {
+        "tags": [
+          "studies"
+        ],
+        "summary": "Read one study of the team",
+        "operationId": "get_study_v1_studies__study_id__get",
+        "security": [
+          {
+            "SupabaseJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "study_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Study Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Study"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -548,6 +777,34 @@
           "ram_gb"
         ],
         "title": "BundleHardware"
+      },
+      "Caps": {
+        "properties": {
+          "max_trials": {
+            "type": "integer",
+            "maximum": 10000.0,
+            "minimum": 1.0,
+            "title": "Max Trials"
+          },
+          "max_gpu_hours": {
+            "type": "number",
+            "maximum": 100000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Gpu Hours"
+          },
+          "max_llm_tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Max Llm Tokens",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "max_trials",
+          "max_gpu_hours"
+        ],
+        "title": "Caps"
       },
       "ClaimRequest": {
         "properties": {
@@ -870,6 +1127,324 @@
         ],
         "title": "ResultRequest"
       },
+      "StrategyIn": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "random",
+              "tpe",
+              "llm"
+            ],
+            "title": "Type"
+          },
+          "config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Config"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "StrategyIn"
+      },
+      "Study": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ACTIVE",
+              "STOPPED_AT_CAP",
+              "COMPLETED",
+              "CANCELLED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "stop_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Reason"
+          },
+          "code_ref": {
+            "$ref": "#/components/schemas/CodeRef"
+          },
+          "dataset_ref": {
+            "$ref": "#/components/schemas/DatasetRef"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "minimize",
+              "maximize"
+            ],
+            "title": "Direction"
+          },
+          "search_space": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Search Space"
+          },
+          "strategy_type": {
+            "type": "string",
+            "enum": [
+              "random",
+              "tpe",
+              "llm"
+            ],
+            "title": "Strategy Type"
+          },
+          "strategy_config": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Strategy Config"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/Caps"
+          },
+          "requirements": {
+            "$ref": "#/components/schemas/Requirements"
+          },
+          "reproduce_tolerance": {
+            "$ref": "#/components/schemas/Tolerance"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image"
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits"
+          },
+          "seed": {
+            "type": "integer",
+            "title": "Seed"
+          },
+          "created_by": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Created By"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "trial_counts": {
+            "$ref": "#/components/schemas/TrialCounts"
+          },
+          "best_metric": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best Metric",
+            "description": "Best metric of a SUCCEEDED trial, by the study's direction."
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "status",
+          "stop_reason",
+          "code_ref",
+          "dataset_ref",
+          "direction",
+          "search_space",
+          "strategy_type",
+          "strategy_config",
+          "caps",
+          "requirements",
+          "reproduce_tolerance",
+          "image",
+          "limits",
+          "seed",
+          "created_by",
+          "created_at",
+          "finished_at",
+          "trial_counts",
+          "best_metric"
+        ],
+        "title": "Study"
+      },
+      "StudyCreate": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "code_ref": {
+            "$ref": "#/components/schemas/UploadCodeRef"
+          },
+          "dataset_ref": {
+            "$ref": "#/components/schemas/DatasetRef"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "minimize",
+              "maximize"
+            ],
+            "title": "Direction"
+          },
+          "search_space": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Search Space",
+            "description": "Parameter name to spec; meaning owned by Backend/search (Person B)."
+          },
+          "strategy": {
+            "$ref": "#/components/schemas/StrategyIn"
+          },
+          "caps": {
+            "$ref": "#/components/schemas/Caps"
+          },
+          "requirements": {
+            "$ref": "#/components/schemas/Requirements"
+          },
+          "reproduce_tolerance": {
+            "$ref": "#/components/schemas/Tolerance"
+          },
+          "image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image",
+            "description": "A curated sandbox image. Default: the CPU or GPU image per requirements."
+          },
+          "limits": {
+            "$ref": "#/components/schemas/Limits",
+            "description": "Per-trial container limits.",
+            "default": {
+              "cpus": 2.0,
+              "memory_gb": 4.0,
+              "timeout_s": 3600
+            }
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 2147483647.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed",
+            "description": "Seed for the strategy. Default: a random seed, stored with the study."
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "code_ref",
+          "dataset_ref",
+          "direction",
+          "search_space",
+          "strategy",
+          "caps"
+        ],
+        "title": "StudyCreate",
+        "description": "Body of POST /v1/studies (Contract.md section 8)."
+      },
+      "StudyList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Study"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "StudyList"
+      },
+      "Tolerance": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "relative",
+              "absolute"
+            ],
+            "title": "Mode",
+            "default": "relative"
+          },
+          "value": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Value",
+            "default": 0.02
+          }
+        },
+        "type": "object",
+        "title": "Tolerance"
+      },
       "TrialAssignment": {
         "properties": {
           "trial_id": {
@@ -936,6 +1511,37 @@
         "title": "TrialAssignment",
         "description": "Response of a successful claim."
       },
+      "TrialCounts": {
+        "properties": {
+          "queued": {
+            "type": "integer",
+            "title": "Queued",
+            "default": 0
+          },
+          "running": {
+            "type": "integer",
+            "title": "Running",
+            "default": 0
+          },
+          "succeeded": {
+            "type": "integer",
+            "title": "Succeeded",
+            "default": 0
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "default": 0
+          },
+          "cancelled": {
+            "type": "integer",
+            "title": "Cancelled",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "TrialCounts"
+      },
       "TrialHeartbeatRequest": {
         "properties": {
           "attempt": {
@@ -963,6 +1569,27 @@
           "lease_expires_at"
         ],
         "title": "TrialHeartbeatResponse"
+      },
+      "UploadCodeRef": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "upload",
+            "title": "Kind"
+          },
+          "upload_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Upload Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "upload_id"
+        ],
+        "title": "UploadCodeRef",
+        "description": "Training code uploaded before the study is created."
       },
       "UploadUrlRequest": {
         "properties": {
@@ -1053,6 +1680,11 @@
       "HTTPBearer": {
         "type": "http",
         "description": "Enrolment token for register, worker token otherwise",
+        "scheme": "bearer"
+      },
+      "SupabaseJWT": {
+        "type": "http",
+        "description": "Supabase access token of a signed-in team member",
         "scheme": "bearer"
       }
     }
