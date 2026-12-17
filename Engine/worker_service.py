@@ -17,10 +17,39 @@ from Engine.config import WorkerSettings, load_settings
 from Engine.dataset_handler import prepare_dataset
 from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo, calculate_slots, detect_hardware
-from Engine.heartbeat import spawn_trial_heartbeat
+from Engine.heartbeat import compute_heartbeat_interval, spawn_trial_heartbeat
 from Engine.identity import load_identity, save_identity
 
 logger = logging.getLogger("janus.worker.service")
+_MAX_CLAIM_WAIT_S = 60
+
+
+def compute_idle_backoff(
+    consecutive_empty: int,
+    *,
+    base_s: float = 0.25,
+    max_s: float = 5.0,
+    rng: random.Random | None = None,
+) -> float:
+    """Return jittered backoff delay after empty long-poll responses."""
+    step = max(1, consecutive_empty)
+    cap = min(max_s, base_s * (2 ** (step - 1)))
+    rand = rng if rng is not None else random
+    return float(cap * (0.5 + 0.5 * rand.random()))
+
+
+def compute_error_backoff(
+    consecutive_errors: int,
+    *,
+    base_s: float = 1.0,
+    max_s: float = 30.0,
+    rng: random.Random | None = None,
+) -> float:
+    """Return exponential backoff with jitter after transient polling errors."""
+    step = max(1, consecutive_errors)
+    cap = min(max_s, base_s * (2 ** (step - 1)))
+    rand = rng if rng is not None else random
+    return float(cap + rand.uniform(0.0, min(0.5, cap * 0.25)))
 
 
 class TrialExecutor(Protocol):
@@ -164,11 +193,15 @@ class WorkerService:
             fencing_errors.append(exc)
             cancel_event.set()
 
+        hb_interval = compute_heartbeat_interval(
+            assignment.get("lease_expires_at"),
+            max_interval_s=self.heartbeat_interval_s,
+        )
         hb_thread, hb_stop = spawn_trial_heartbeat(
             self.client,
             trial_id,
             attempt,
-            interval_s=self.heartbeat_interval_s,
+            interval_s=hb_interval,
             on_heartbeat=lambda _exp: self._set_state(last_heartbeat=time.time()),
             on_fencing_error=_on_fenced,
         )
@@ -291,12 +324,14 @@ class WorkerService:
 
     def run_once(self, *, claim_wait_s: int = 20) -> bool:
         """Run one claim-and-execute cycle. Returns True if a trial was claimed."""
+        wait_s = max(0, min(_MAX_CLAIM_WAIT_S, claim_wait_s))
         self._maybe_send_worker_heartbeat(slots_free=self.slots)
-        assignment = self.client.claim_trial(slots_free=self.slots, wait=claim_wait_s)
+        assignment = self.client.claim_trial(slots_free=self.slots, wait=wait_s)
         if assignment is None:
             self._set_state(phase="IDLE", message="No queued trials")
             return False
 
+        self._maybe_send_worker_heartbeat(slots_free=max(0, self.slots - 1))
         self._process_trial(assignment)
         self._maybe_send_worker_heartbeat(slots_free=self.slots)
         return True
@@ -321,21 +356,24 @@ class WorkerService:
         self.thread.start()
 
     def _run_loop(self, *, claim_wait_s: int = 20) -> None:
-        backoff_s = 1.0
+        consecutive_empty = 0
+        consecutive_errors = 0
         while not self.stop_event.is_set():
             try:
                 claimed = self.run_once(claim_wait_s=claim_wait_s)
-                backoff_s = 1.0
-                if not claimed:
-                    # Short jittered pause after empty claim before next long poll.
-                    jitter = random.uniform(0.2, 0.8)  # noqa: S311
-                    self.stop_event.wait(jitter)
+                consecutive_errors = 0
+                if claimed:
+                    consecutive_empty = 0
+                else:
+                    consecutive_empty += 1
+                    delay = compute_idle_backoff(consecutive_empty)
+                    self.stop_event.wait(delay)
             except Exception as exc:
+                consecutive_errors += 1
                 logger.exception("Worker loop error: %s", exc)
                 self._set_state(phase="ERROR", message=f"Polling error: {exc}")
-                jitter = random.uniform(0.0, 0.5)  # noqa: S311
-                self.stop_event.wait(min(backoff_s, 30.0) + jitter)
-                backoff_s = min(backoff_s * 2.0, 30.0)
+                delay = compute_error_backoff(consecutive_errors)
+                self.stop_event.wait(delay)
 
         self._set_state(
             running=False,
