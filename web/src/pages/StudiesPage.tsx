@@ -1,4 +1,6 @@
+import { Link } from "react-router-dom";
 import { useStudies } from "../api/studies";
+import { StatusBadge } from "../components/StatusBadge";
 
 export function StudiesPage() {
   const { data, isLoading, isError, error, refetch } = useStudies();
@@ -15,6 +17,13 @@ export function StudiesPage() {
             Budgeted hyperparameter sweeps and reproducible experiment runs.
           </p>
         </div>
+
+        <Link
+          to="/studies/new"
+          className="inline-flex items-center justify-center rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+        >
+          New study
+        </Link>
       </div>
 
       {isLoading && (
@@ -42,47 +51,61 @@ export function StudiesPage() {
         </div>
       )}
 
-      {!isLoading && !isError && data?.apiUnavailable && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/40 bg-amber-950/30 p-6 text-sm text-amber-200"
-        >
-          <p className="font-medium text-amber-100">Study API is not available yet</p>
-          <p className="mt-1 text-amber-200/90">
-            <code className="font-mono">/v1/studies</code> returned 404. Check{" "}
-            <code className="font-mono">VITE_API_URL</code> or wait for the Study API (A12).
-          </p>
-        </div>
-      )}
-
-      {!isLoading && !isError && !data?.apiUnavailable && studies.length === 0 && (
+      {!isLoading && !isError && studies.length === 0 && (
         <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/60 p-8 text-center">
           <h2 className="text-base font-medium text-white">No studies yet</h2>
           <p className="mx-auto mt-2 max-w-md text-sm text-slate-300">
-            Once the Study API is connected, your team&apos;s sweeps will appear here with live
-            trial metrics and budget caps.
+            Submit your first budgeted sweep to queue trials across your team&apos;s workers.
           </p>
+          <Link
+            to="/studies/new"
+            className="mt-4 inline-flex rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+          >
+            Submit study
+          </Link>
         </div>
       )}
 
       {!isLoading && !isError && studies.length > 0 && (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {studies.map((study) => (
-            <li
-              key={study.id}
-              className="rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <h2 className="font-medium text-white">{study.name}</h2>
-                <span className="rounded bg-slate-800 px-2 py-0.5 text-xs font-medium text-slate-200">
-                  {study.status}
-                </span>
-              </div>
-              <p className="mt-2 text-xs text-slate-400">
-                Strategy: {study.strategy_type} · Direction: {study.direction}
-              </p>
-            </li>
-          ))}
+          {studies.map((study) => {
+            const counts = study.trial_counts;
+            return (
+              <li key={study.id}>
+                <Link
+                  to={`/studies/${study.id}`}
+                  className="block rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm transition-colors hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <h2 className="font-medium text-white">{study.name}</h2>
+                    <StatusBadge status={study.status} />
+                  </div>
+                  <p className="mt-2 text-xs text-slate-400">
+                    Strategy: {study.strategy_type} · Direction: {study.direction}
+                  </p>
+                  <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-800 pt-3 text-xs">
+                    <div>
+                      <dt className="text-slate-400">Queued</dt>
+                      <dd className="font-medium text-slate-100">{counts.queued ?? 0}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Running</dt>
+                      <dd className="font-medium text-slate-100">{counts.running ?? 0}</dd>
+                    </div>
+                    <div>
+                      <dt className="text-slate-400">Succeeded</dt>
+                      <dd className="font-medium text-slate-100">{counts.succeeded ?? 0}</dd>
+                    </div>
+                  </dl>
+                  {study.best_metric !== null && (
+                    <p className="mt-2 text-xs font-medium text-indigo-300">
+                      Best metric: {study.best_metric}
+                    </p>
+                  )}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </section>
