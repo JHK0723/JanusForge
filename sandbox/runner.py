@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
+import platform
 import re
 import shutil
 import stat
@@ -51,6 +53,125 @@ def _docker_host_env() -> dict[str, str]:
         if val is not None:
             env[key] = val
     return env
+
+
+_RUNTIME_META_CACHE: dict[str, tuple[str, dict[str, str]]] = {}
+_RUNTIME_META_LOCK = threading.Lock()
+
+
+def inspect_image_digest(image: str, timeout_s: float = 5.0) -> str:
+    """Return the pinned image digest from Docker, falling back to the image tag."""
+    validate_image(image)
+    try:
+        proc = subprocess.run(  # noqa: S603
+            [
+                _docker_executable(),
+                "image",
+                "inspect",
+                image,
+                "--format",
+                "{{json .RepoDigests}}|{{.Id}}",
+            ],
+            env=_docker_host_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return image
+    if proc.returncode != 0:
+        return image
+    raw = proc.stdout.strip()
+    if "|" not in raw:
+        return raw or image
+    repo_digests_raw, image_id = raw.split("|", 1)
+    try:
+        repo_digests = json.loads(repo_digests_raw)
+    except json.JSONDecodeError:
+        repo_digests = []
+    if isinstance(repo_digests, list) and repo_digests:
+        first = str(repo_digests[0]).strip()
+        if first:
+            return first
+    cleaned_id = image_id.strip()
+    return cleaned_id or image
+
+
+def inspect_runtime_metadata(
+    image: str,
+    *,
+    image_digest: str | None = None,
+    timeout_s: float = 15.0,
+) -> tuple[str, dict[str, str]]:
+    """Inspect container Python version and installed libraries, cached by digest."""
+    validate_image(image)
+    cache_key = image_digest or inspect_image_digest(image)
+    with _RUNTIME_META_LOCK:
+        cached = _RUNTIME_META_CACHE.get(cache_key)
+        if cached is not None:
+            return cached[0], dict(cached[1])
+
+    probe_script = (
+        "import importlib.metadata as m, json, platform; "
+        "libs = {d.metadata['Name']: d.version for d in m.distributions() "
+        "if d.metadata.get('Name')}; "
+        "print(json.dumps({'python_version': platform.python_version(), "
+        "'libraries': dict(sorted(libs.items()))}))"
+    )
+    cmd = [
+        _docker_executable(),
+        "run",
+        "--rm",
+        "--network",
+        "none",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=16m",  # noqa: S108
+        "--user",
+        _sandbox_user(),
+        "--memory",
+        "128m",
+        "--cpus",
+        "0.5",
+        "--pids-limit",
+        "16",
+        image,
+        "python",
+        "-c",
+        probe_script,
+    ]
+    try:
+        proc = subprocess.run(  # noqa: S603
+            cmd,
+            env=_docker_host_env(),
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return platform.python_version(), {}
+    if proc.returncode != 0:
+        return platform.python_version(), {}
+    try:
+        payload = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError):
+        return platform.python_version(), {}
+    if not isinstance(payload, dict):
+        return platform.python_version(), {}
+    py_ver = str(payload.get("python_version") or platform.python_version())
+    raw_libs = payload.get("libraries")
+    libs: dict[str, str] = {}
+    if isinstance(raw_libs, dict):
+        libs = {str(k): str(v) for k, v in sorted(raw_libs.items())}
+    with _RUNTIME_META_LOCK:
+        _RUNTIME_META_CACHE[cache_key] = (py_ver, dict(libs))
+    return py_ver, libs
 
 
 def is_docker_available(timeout_s: float = 3.0) -> bool:

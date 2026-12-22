@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from Engine.hardware import HardwareInfo
-from sandbox import RunSpec
+from sandbox import RunSpec, inspect_image_digest, inspect_runtime_metadata
 from sandbox import run_in_sandbox as run_in_sandbox
 
 METRIC_PATTERN = re.compile(r"METRIC\s*=\s*([-+]?\d*\.?\d+(?:[eE][-+]?\d+)?)")
@@ -77,18 +77,27 @@ def build_repro_bundle(
     dataset_sha256: str,
     started_at: datetime,
     finished_at: datetime,
+    image_digest: str | None = None,
+    python_version: str | None = None,
+    libraries: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Assemble a Contract.md section 10 reproducibility bundle."""
     gpus = hardware.get("gpus") or []
     gpu_name = gpus[0]["name"] if gpus else None
     return {
         "code_sha256": code_sha256,
-        "image_digest": str(assignment.get("image") or "python:3.12-slim"),
+        "image_digest": (
+            image_digest
+            if image_digest is not None
+            else str(assignment.get("image") or "python:3.12-slim")
+        ),
         "dataset_sha256": dataset_sha256,
         "seed": int(assignment.get("seed", 0)),
         "params": dict(assignment.get("params") or {}),
-        "python_version": platform.python_version(),
-        "libraries": {},
+        "python_version": (
+            python_version if python_version is not None else platform.python_version()
+        ),
+        "libraries": dict(libraries) if libraries is not None else {},
         "hardware": {
             "cpu_cores": int(hardware["cpu_cores"]),
             "ram_gb": float(hardware["ram_gb"]),
@@ -211,6 +220,11 @@ def execute_trial(
             stdout_path=stdout_path,
         )
 
+    image_digest = inspect_image_digest(spec["image"])
+    python_version, libraries = inspect_runtime_metadata(
+        spec["image"],
+        image_digest=image_digest,
+    )
     bundle = build_repro_bundle(
         assignment=assignment,
         hardware=hardware,
@@ -218,6 +232,9 @@ def execute_trial(
         dataset_sha256=dataset_sha256,
         started_at=started_at,
         finished_at=finished_at,
+        image_digest=image_digest,
+        python_version=python_version,
+        libraries=libraries,
     )
     return TrialExecutionResult(
         ok=True,
