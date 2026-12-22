@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from Engine.worker_loop import start_worker
+import sys
+
+from Engine.main import main
 
 if __name__ == "__main__":
-    start_worker()
+    sys.exit(main())
