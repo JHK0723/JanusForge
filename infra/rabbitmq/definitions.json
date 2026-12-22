@@ -1,0 +1,148 @@
+{
+  "vhosts": [
+    {
+      "name": "/"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "janus.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "janus.dead",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "results",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 20,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "janus.dead",
+        "x-dead-letter-routing-key": "results",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "results.dead",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "ledger",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 20,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "janus.dead",
+        "x-dead-letter-routing-key": "ledger",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "ledger.dead",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "strategy",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-delivery-limit": 20,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "janus.dead",
+        "x-dead-letter-routing-key": "strategy",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "strategy.dead",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "janus.events",
+      "vhost": "/",
+      "destination": "results",
+      "destination_type": "queue",
+      "routing_key": "trial.finished",
+      "arguments": {}
+    },
+    {
+      "source": "janus.dead",
+      "vhost": "/",
+      "destination": "results.dead",
+      "destination_type": "queue",
+      "routing_key": "results",
+      "arguments": {}
+    },
+    {
+      "source": "janus.events",
+      "vhost": "/",
+      "destination": "ledger",
+      "destination_type": "queue",
+      "routing_key": "trial.finished",
+      "arguments": {}
+    },
+    {
+      "source": "janus.dead",
+      "vhost": "/",
+      "destination": "ledger.dead",
+      "destination_type": "queue",
+      "routing_key": "ledger",
+      "arguments": {}
+    },
+    {
+      "source": "janus.events",
+      "vhost": "/",
+      "destination": "strategy",
+      "destination_type": "queue",
+      "routing_key": "trial.finished",
+      "arguments": {}
+    },
+    {
+      "source": "janus.dead",
+      "vhost": "/",
+      "destination": "strategy.dead",
+      "destination_type": "queue",
+      "routing_key": "strategy",
+      "arguments": {}
+    }
+  ]
+}

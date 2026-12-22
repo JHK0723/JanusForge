@@ -9,6 +9,7 @@ dependencies = [
     "pydantic>=2.7",
     "uvicorn>=0.30",
     "requests>=2.31",
+    "pika>=1.5",
     "psutil>=5.9",
     "psycopg[binary,pool]>=3.2",
     "pyjwt>=2.8",
