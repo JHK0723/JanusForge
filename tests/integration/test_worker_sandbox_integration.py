@@ -107,4 +107,11 @@ def test_worker_runs_trial_end_to_end_inside_real_docker_sandbox(
     assert reports[0]["metric"] == pytest.approx(0.77)
     assert any(a.endswith("metric.txt") for a in reports[0]["artifacts"])
     assert any(a.endswith(".stdout.log") for a in reports[0]["artifacts"])
+    bundle = reports[0]["bundle"]
+    assert isinstance(bundle, dict)
+    assert bundle["image_digest"] != SANDBOX_IMAGE
+    assert "sha256:" in bundle["image_digest"]
+    assert bundle["python_version"].startswith("3.")
+    assert isinstance(bundle["libraries"], dict)
+    assert bundle["dataset_sha256"] == "ds-sha"
     assert not (settings.workspace_dir / f"trial_{TRIAL_ID}_attempt_{CURRENT_ATTEMPT}").exists()
