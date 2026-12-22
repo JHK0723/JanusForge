@@ -133,7 +133,7 @@ Mission: the worker never trusts submitted code with the host, and the product i
 | B4 | SearchStrategy interface and random strategy | `Backend/search/` has the types and protocol from `Contract.md` section 9 and a seeded random strategy; tests show determinism and that proposals stay inside the search space | `search-engineer` | none | done |
 | B5 | Hardware detection and slots | All GPUs, RAM and CPU detected without importing torch; slots computed from the hardware and `JANUS_MAX_SLOTS`; unit tests with fake hardware | `worker-engineer` | B1 | done |
 | B6 | Long polling and lease handling | Worker long-polls with jittered backoff; stops and discards a trial on `stale_attempt` or `lease_lost`; heartbeats while running | `worker-engineer` | A8 | done |
-| B7 | Submit and list in the web app | A researcher can submit a study and see the study list and detail from the web app (polling for now) | `frontend-engineer` | A12 | todo |
+| B7 | Submit and list in the web app | A researcher can submit a study and see the study list and detail from the web app (polling for now) | `frontend-engineer` | A12 | done |
 
 **Gate:** a crashed worker's trial finishes elsewhere (checked with the simulator and then with two real workers).
 

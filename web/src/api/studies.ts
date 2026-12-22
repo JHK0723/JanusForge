@@ -1,42 +1,75 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../auth/AuthContext";
-import { getWebEnv } from "../lib/env";
+import { createApiClient } from "./client";
+import type { components } from "./schema";
 
-export interface StudySummary {
-  id: string;
-  name: string;
-  status: string;
-  strategy_type: string;
-  direction: string;
-  created_at: string;
+export type Study = components["schemas"]["Study"];
+export type StudyCreate = components["schemas"]["StudyCreate"];
+export type StudyList = components["schemas"]["StudyList"];
+export type ErrorResponse = components["schemas"]["ErrorResponse"];
+
+const ACTIVE_POLL_INTERVAL_MS = 5000;
+
+function extractErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === "object" && "error" in error) {
+    const inner = (error as ErrorResponse).error;
+    if (inner && typeof inner.message === "string" && inner.message) {
+      return inner.message;
+    }
+  }
+  return fallback;
 }
 
-export interface StudyListResponse {
-  items: StudySummary[];
-  next_cursor: string | null;
-  apiUnavailable?: boolean;
+export async function fetchStudies(
+  accessToken: string | null,
+  cursor?: string | null,
+): Promise<StudyList> {
+  const client = createApiClient(accessToken);
+  const { data, error, response } = await client.GET("/v1/studies", {
+    params: {
+      query: {
+        limit: 50,
+        cursor: cursor ?? undefined,
+      },
+    },
+  });
+  if (error || !data) {
+    throw new Error(
+      extractErrorMessage(error, `Failed to load studies (HTTP ${response.status})`),
+    );
+  }
+  return data;
 }
 
-export async function fetchStudies(accessToken: string | null): Promise<StudyListResponse> {
-  const { apiUrl } = getWebEnv();
-  const headers: Record<string, string> = {};
-  if (accessToken) {
-    headers.Authorization = `Bearer ${accessToken}`;
+export async function fetchStudy(accessToken: string | null, studyId: string): Promise<Study> {
+  const client = createApiClient(accessToken);
+  const { data, error, response } = await client.GET("/v1/studies/{study_id}", {
+    params: {
+      path: { study_id: studyId },
+    },
+  });
+  if (error || !data) {
+    throw new Error(
+      extractErrorMessage(error, `Failed to load study (HTTP ${response.status})`),
+    );
   }
+  return data;
+}
 
-  const response = await fetch(`${apiUrl}/v1/studies`, { headers });
-  if (response.status === 404) {
-    // Study endpoints arrive in A12; surface an honest notice instead of an empty list.
-    return { items: [], next_cursor: null, apiUnavailable: true };
+export async function createStudy(
+  accessToken: string | null,
+  payload: StudyCreate,
+): Promise<Study> {
+  const client = createApiClient(accessToken);
+  const { data, error, response } = await client.POST("/v1/studies", {
+    body: payload,
+  });
+  if (error || !data) {
+    throw new Error(
+      extractErrorMessage(error, `Failed to create study (HTTP ${response.status})`),
+    );
   }
-  if (!response.ok) {
-    throw new Error(`Failed to load studies (HTTP ${response.status})`);
-  }
-  const data = (await response.json()) as StudyListResponse;
-  return {
-    items: Array.isArray(data.items) ? data.items : [],
-    next_cursor: data.next_cursor ?? null,
-  };
+  return data;
 }
 
 export function useStudies() {
@@ -44,5 +77,31 @@ export function useStudies() {
   return useQuery({
     queryKey: ["studies", user?.id ?? null],
     queryFn: () => fetchStudies(accessToken),
+    refetchInterval: (query) => {
+      const items = query.state.data?.items ?? [];
+      return items.some((s) => s.status === "ACTIVE") ? ACTIVE_POLL_INTERVAL_MS : false;
+    },
+  });
+}
+
+export function useStudy(studyId: string | undefined) {
+  const { user, accessToken } = useAuth();
+  return useQuery({
+    queryKey: ["study", studyId ?? null, user?.id ?? null],
+    queryFn: () => fetchStudy(accessToken, studyId ?? ""),
+    enabled: Boolean(studyId),
+    refetchInterval: (query) =>
+      query.state.data?.status === "ACTIVE" ? ACTIVE_POLL_INTERVAL_MS : false,
+  });
+}
+
+export function useCreateStudy() {
+  const { accessToken } = useAuth();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: StudyCreate) => createStudy(accessToken, payload),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["studies"] });
+    },
   });
 }
