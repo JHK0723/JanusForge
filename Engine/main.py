@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import signal
 import sys
-import time
+import threading
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -90,15 +91,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     service = WorkerService(settings=settings, worker_name=args.name)
 
     if args.register_only:
-        worker_id = service.register()
+        worker_id, _ = service.register()
         print(worker_id)
         return 0
 
+    stop_requested = threading.Event()
+
+    def _request_stop(_signum: int, _frame: object) -> None:
+        stop_requested.set()
+
+    signal.signal(signal.SIGINT, _request_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _request_stop)
+
     service.start()
     try:
-        while True:
-            time.sleep(1)
+        while not stop_requested.wait(1.0):
+            pass
     except KeyboardInterrupt:
+        pass
+    finally:
         service.stop()
     return 0
 

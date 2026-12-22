@@ -49,11 +49,11 @@ def test_main_register_only_registers_with_enrolment_token(
 ) -> None:
     seen: dict[str, object] = {}
 
-    def fake_register(self: WorkerService) -> str:
+    def fake_register(self: WorkerService) -> tuple[str, str]:
         seen["api_url"] = self.settings.api_url
         seen["enrolment_token"] = self.settings.enrolment_token
         seen["worker_name"] = self.worker_name
-        return "worker-uuid-123"
+        return ("worker-uuid-123", "secret-worker-token")
 
     monkeypatch.setattr(WorkerService, "register", fake_register)
 
@@ -76,4 +76,6 @@ def test_main_register_only_registers_with_enrolment_token(
         "enrolment_token": "enrol-secret",
         "worker_name": "gpu-box-1",
     }
-    assert capsys.readouterr().out.strip() == "worker-uuid-123"
+    out = capsys.readouterr().out.strip()
+    assert out == "worker-uuid-123"
+    assert "secret-worker-token" not in out

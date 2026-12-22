@@ -36,18 +36,20 @@ uv tool install .
 
 ## One-command registration and start
 
-Register and start the worker with your team's enrolment token:
+Pass your team's enrolment token via `JANUS_ENROLMENT_TOKEN` (recommended so the token stays out of `ps` and shell history):
 
 ```bash
-janus-worker --api-url https://your-api-url --enrolment-token <ENROLMENT_TOKEN>
+JANUS_ENROLMENT_TOKEN=<ENROLMENT_TOKEN> janus-worker --api-url https://your-api-url
 ```
+
+(`--enrolment-token <ENROLMENT_TOKEN>` is also supported as a fallback.)
 
 On first run, the worker calls `POST /v1/workers/register`, saves its `worker_id` and `worker_token` under `--workspace-dir` (default `./workspace`), and begins polling for trials. Subsequent restarts reuse the saved identity automatically.
 
 To register and persist credentials without starting the polling loop:
 
 ```bash
-janus-worker --api-url https://your-api-url --enrolment-token <ENROLMENT_TOKEN> --register-only
+JANUS_ENROLMENT_TOKEN=<ENROLMENT_TOKEN> janus-worker --api-url https://your-api-url --register-only
 ```
 
 ## Environment variables
