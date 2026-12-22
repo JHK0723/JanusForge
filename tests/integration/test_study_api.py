@@ -53,7 +53,7 @@ def build_client(url: str, tmp: Any, **kwargs: Any) -> TestClient:
         url,
         store=DevArtifactStore(tmp),
         claim_poll_seconds=0.05,
-        **{"jwt_secret": SECRET, **kwargs},
+        **{"jwt_secret": SECRET, "reaper_interval_seconds": None, **kwargs},
     )
     return TestClient(app)
 
@@ -311,7 +311,12 @@ def test_researcher_api_needs_the_jwt_secret(
 ) -> None:
     monkeypatch.delenv("SUPABASE_JWT_SECRET", raising=False)
     member = Member(sql)
-    app = create_app(fresh_db_url, store=DevArtifactStore(tmp_path), jwt_secret=None)
+    app = create_app(
+        fresh_db_url,
+        store=DevArtifactStore(tmp_path),
+        jwt_secret=None,
+        reaper_interval_seconds=None,
+    )
     with TestClient(app, raise_server_exceptions=False) as unconfigured:
         resp = unconfigured.get("/v1/studies", headers=member.headers)
     assert resp.status_code == 500
@@ -499,7 +504,12 @@ def test_a_short_jwt_secret_is_refused(
 ) -> None:
     member = Member(sql)
     weak = "short-secret"
-    app = create_app(fresh_db_url, store=DevArtifactStore(tmp_path), jwt_secret=weak)
+    app = create_app(
+        fresh_db_url,
+        store=DevArtifactStore(tmp_path),
+        jwt_secret=weak,
+        reaper_interval_seconds=None,
+    )
     token = make_token(str(member.user_id), secret=weak)
     with TestClient(app) as weak_client:
         resp = weak_client.get("/v1/studies", headers={"Authorization": f"Bearer {token}"})

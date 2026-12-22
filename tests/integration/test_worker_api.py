@@ -50,6 +50,7 @@ def client(fresh_db_url: str, storage_root: Path) -> Iterator[TestClient]:
         store=DevArtifactStore(storage_root),
         lease_seconds=60,
         claim_poll_seconds=0.05,
+        reaper_interval_seconds=None,  # these tests expire leases by hand
     )
     with TestClient(app) as test_client:
         yield test_client

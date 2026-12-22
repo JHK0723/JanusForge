@@ -30,6 +30,20 @@ DATABASE_URL=postgresql://... uv run uvicorn Backend.main:app --reload
 | Upload URL | Path `trials/{trial_id}/{attempt}/{name}`. Until A17 the URL is a dev store on the API itself (HMAC-signed with a per-process key, 5 minutes, exact size). |
 | Result | Stores the outcome, clears the lease and writes one `trial.finished` outbox row in the same transaction. Every artifact must be a path returned by upload URL for this attempt. Sending the same attempt's result again answers `204` and changes nothing (the first report wins). |
 
+## Lease reaper (A9)
+
+A worker that stops heartbeating loses its trial when the lease runs out (60 s by default). `reap_expired_leases(p_limit)` (migration `20261222120000`) takes up to `p_limit` expired `RUNNING` trials, oldest expiry first, with `FOR UPDATE SKIP LOCKED`:
+- **Attempts left** (`attempt < max_attempts`, default 3): back to `QUEUED`, with no worker and no lease. The trial keeps its `queued_at`, so it keeps its place in the queue. It writes a `trial.queued` event with payload `{reason: "lease_expired", worker_id}`.
+- **Last attempt:** `FAILED`, with an `error` and `finished_at`. It writes a `trial.finished` event (status `FAILED`, reason `lease_expired`).
+
+The outbox row is written in the same transaction as the status change. The old worker's next call gets `409 lease_lost`, or `409 stale_attempt` once another worker has claimed the trial (the claim raises `attempt`).
+
+**Who runs it.**
+- The API runs it at startup and then every 15 s, in both events modes (`create_app(reaper_interval_seconds=...)`; `None` turns it off).
+- Several API instances are safe: rows are locked with `SKIP LOCKED`, so no trial is reaped twice.
+- With `EVENTS_MODE=inline`, the API also runs the strategy handler for each study that lost a trial for good, so the strategy can propose a replacement or finish the study. With `rabbitmq`, the strategy consumer (A11) does that from the `trial.finished` event.
+- The function writes its own events, so `pg_cron` can also call it where the host has it.
+
 ## Study API (A12)
 
 Researcher calls carry a Supabase access token: `Authorization: Bearer <jwt>`. The API verifies it locally with `SUPABASE_JWT_SECRET` (HS256, audience `authenticated`, `exp` and `sub` required) and finds the caller's team in `members`. Until A15: one team per user (several teams gives `403`), and every query filters on the caller's team itself. A15 adds JWKS keys, roles and row-level security.
