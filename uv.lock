@@ -360,7 +360,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.115" },
-    { name = "pika", specifier = ">=1.5" },
+    { name = "pika", specifier = ">=1.5,<2" },
     { name = "psutil", specifier = ">=5.9" },
     { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2" },
     { name = "pydantic", specifier = ">=2.7" },
