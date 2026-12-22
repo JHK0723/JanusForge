@@ -26,6 +26,7 @@ from Engine.worker_service import WorkerService
         "http://localhost:8000/data.csv",
         "http://169.254.169.254/latest/meta-data/",
         "http://10.0.0.5/internal.zip",
+        "http://100.64.0.1/data.csv",
         "http://192.168.1.10/data.csv",
         "http://[::1]/data.csv",
     ],

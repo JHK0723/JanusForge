@@ -22,14 +22,7 @@ DEFAULT_MAX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
 
 
 def _is_disallowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return (
-        addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_multicast
-        or addr.is_reserved
-        or addr.is_unspecified
-    )
+    return not addr.is_global
 
 
 def _validate_public_url(url: str, *, allow_unresolved: bool = False) -> None:

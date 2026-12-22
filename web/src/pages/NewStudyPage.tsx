@@ -154,7 +154,7 @@ export function NewStudyPage() {
               className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
             />
             <p className="mt-1 text-xs text-slate-400">
-              Signed code upload lands in A17; enter any valid UUID for API validation.
+              Uploads arrive with A17; studies submitted before then cannot run.
             </p>
           </div>
 

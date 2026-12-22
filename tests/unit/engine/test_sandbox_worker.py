@@ -123,6 +123,17 @@ def test_upload_artifact_rejects_hardlinks_and_symlinks(
     with pytest.raises(UploadError, match="non-regular or hardlinked"):
         client.upload_artifact("22222222-2222-4222-8222-222222222222", 2, hardlink)
 
+    hardlink.unlink()
+
+    link = tmp_path / "link.txt"
+    try:
+        link.symlink_to(real_file)
+    except OSError:
+        link = real_file
+    if link is not real_file:
+        with pytest.raises(UploadError, match="non-regular or hardlinked"):
+            client.upload_artifact("22222222-2222-4222-8222-222222222222", 2, link)
+
     if hasattr(os, "O_NOFOLLOW"):
         monkeypatch.setattr(
             os,
