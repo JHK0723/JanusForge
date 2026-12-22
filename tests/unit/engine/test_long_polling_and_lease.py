@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import random
-import threading
-from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +18,6 @@ from Backend.mock.worker_api import (
 )
 from Engine.backend_client import BackendClient, LeaseLostError, StaleAttemptError
 from Engine.config import WorkerSettings
-from Engine.executor import TrialExecutionResult, execute_trial
 from Engine.hardware import HardwareInfo
 from Engine.heartbeat import compute_heartbeat_interval
 from Engine.worker_service import (
@@ -28,7 +25,7 @@ from Engine.worker_service import (
     compute_error_backoff,
     compute_idle_backoff,
 )
-from tests.unit.engine.test_worker_protocol import _mock_session
+from tests.unit.engine.test_worker_protocol import _mock_session, _script_executor
 
 
 def _settings(tmp_path: Path) -> WorkerSettings:
@@ -138,6 +135,7 @@ def test_claim_wait_is_clamped_to_api_max(
         return None
 
     monkeypatch.setattr(client, "claim_trial", fake_claim)
+    monkeypatch.setattr("Engine.worker_service.is_docker_available", lambda: True)
     service = WorkerService(settings=_settings(tmp_path), client=client, hardware=_hw())
 
     assert service.run_once(claim_wait_s=120) is False
@@ -182,33 +180,12 @@ def test_lease_lost_heartbeat_aborts_trial_and_discards_workspace(
     monkeypatch.setattr(client, "upload_artifact", fake_upload)
     monkeypatch.setattr(client, "report_result", lambda *_a, **kw: reports.append(kw))
 
-    def long_executor(
-        assignment: Mapping[str, Any],
-        workspace: Path,
-        hardware: HardwareInfo,
-        *,
-        cancel_event: threading.Event | None = None,
-        dataset_sha256: str = "",
-    ) -> TrialExecutionResult:
-        workspace.mkdir(parents=True, exist_ok=True)
-        (workspace / "train.py").write_text(
-            "import time\nfor _ in range(100):\n    time.sleep(0.05)\nprint('METRIC=1.0')\n",
-            encoding="utf-8",
-        )
-        return execute_trial(
-            assignment,
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-            allow_host_exec=True,
-        )
-
+    long_script = "import time\nfor _ in range(100):\n    time.sleep(0.05)\nprint('METRIC=1.0')\n"
     service = WorkerService(
         settings=settings,
         client=client,
         hardware=_hw(),
-        executor=long_executor,
+        executor=_script_executor(long_script),
         dataset_fetcher=lambda _ref, _ws: "abc",
         heartbeat_interval_s=0.05,
     )
@@ -237,25 +214,6 @@ def test_fencing_during_upload_or_report_discards_cleanly(
     client = BackendClient(settings=settings, session=_mock_session())
     client.worker_id = str(WORKER_ID)
 
-    def executor(
-        assignment: Mapping[str, Any],
-        workspace: Path,
-        hardware: HardwareInfo,
-        *,
-        cancel_event: threading.Event | None = None,
-        dataset_sha256: str = "",
-    ) -> TrialExecutionResult:
-        workspace.mkdir(parents=True, exist_ok=True)
-        (workspace / "train.py").write_text("print('METRIC=0.7')\n", encoding="utf-8")
-        return execute_trial(
-            assignment,
-            workspace,
-            hardware,
-            cancel_event=cancel_event,
-            dataset_sha256=dataset_sha256,
-            allow_host_exec=True,
-        )
-
     monkeypatch.setattr(
         client, "upload_artifact", lambda *_a, **_kw: (_ for _ in ()).throw(exc_factory())
     )
@@ -266,7 +224,7 @@ def test_fencing_during_upload_or_report_discards_cleanly(
         settings=settings,
         client=client,
         hardware=_hw(),
-        executor=executor,
+        executor=_script_executor("print('METRIC=0.7')\n"),
         dataset_fetcher=lambda _ref, _ws: "abc",
         heartbeat_interval_s=60.0,
     )
