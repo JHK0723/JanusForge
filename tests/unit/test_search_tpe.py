@@ -11,6 +11,7 @@ from Backend.search import (
     TPEStrategy,
     TrialView,
     create_strategy,
+    validate_strategy_config,
 )
 
 
@@ -143,3 +144,44 @@ def test_tpe_beats_random_on_average_for_toy_objective() -> None:
     tpe_mean = sum(tpe_scores) / len(tpe_scores)
     rand_mean = sum(rand_scores) / len(rand_scores)
     assert tpe_mean < rand_mean
+
+
+def test_tpe_replays_in_flight_trials_and_validates_strategy_config() -> None:
+    validate_strategy_config("tpe", {"n_startup_trials": 5})
+    validate_strategy_config("tpe", {})
+    validate_strategy_config("tpe", None)
+
+    with pytest.raises(ValueError, match="n_startup_trials"):
+        validate_strategy_config("tpe", {"n_startup_trials": "abc"})
+    with pytest.raises(ValueError, match="n_startup_trials"):
+        validate_strategy_config("tpe", {"n_startup_trials": 0})
+    with pytest.raises(ValueError, match="n_startup_trials"):
+        validate_strategy_config("tpe", {"n_startup_trials": True})
+
+    strategy = TPEStrategy()
+    study = StudyView(
+        study_id="study-in-flight",
+        direction="minimize",
+        search_space=_sample_space(),
+        strategy_type="tpe",
+        strategy_config={"n_startup_trials": 2},
+        seed=99,
+    )
+    in_flight = [
+        TrialView(
+            trial_id=f"q-{i}",
+            params={
+                "lr": 0.001,
+                "dropout": 0.1,
+                "layers": 2,
+                "batch_size": 16,
+                "optimizer": "adam",
+            },
+            seed=i,
+            status="QUEUED" if i % 2 == 0 else "RUNNING",
+            metric=None,
+        )
+        for i in range(4)
+    ]
+    proposals = strategy.propose(study, in_flight, 3)
+    assert len(proposals) == 3

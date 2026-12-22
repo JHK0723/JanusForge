@@ -104,3 +104,22 @@ def validate_search_space(search_space: Mapping[str, Mapping[str, Any]]) -> None
             _validate_categorical_spec(name, spec)
         else:
             raise ValueError(f"Parameter {name!r}: unsupported type {param_type!r}")
+
+
+def validate_strategy_config(
+    strategy_type: str,
+    config: Mapping[str, Any] | None,
+) -> None:
+    """Validate strategy_config for a study's strategy_type."""
+    if config is None:
+        return
+    if not isinstance(config, Mapping):
+        raise ValueError("strategy.config must be a mapping")
+    if strategy_type == "tpe" and "n_startup_trials" in config:
+        raw = config["n_startup_trials"]
+        if isinstance(raw, bool) or not isinstance(raw, int):
+            raise ValueError(f"strategy.config.n_startup_trials must be an integer, got {raw!r}")
+        if raw < 1 or raw > 1000:
+            raise ValueError(
+                f"strategy.config.n_startup_trials must be between 1 and 1000, got {raw}"
+            )

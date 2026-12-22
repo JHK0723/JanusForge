@@ -18,7 +18,7 @@ from optuna.distributions import (
 from optuna.trial import TrialState
 
 from Backend.search.types import StudyView, TrialSpec, TrialView
-from Backend.search.validation import validate_search_space
+from Backend.search.validation import validate_search_space, validate_strategy_config
 
 optuna.logging.set_verbosity(optuna.logging.WARNING)
 
@@ -101,6 +101,7 @@ class TPEStrategy:
         else:
             raise ValueError(f"Unsupported direction: {study.direction!r}")
         validate_search_space(study.search_space)
+        validate_strategy_config(study.strategy_type, study.strategy_config)
         if n == 0:
             return []
 
@@ -112,6 +113,7 @@ class TPEStrategy:
             seed=_derive_seed(study.seed, len(history)),
             n_startup_trials=n_startup,
             multivariate=True,
+            constant_liar=True,
         )
         optuna_study = optuna.create_study(
             direction=optuna_direction,
@@ -141,6 +143,14 @@ class TPEStrategy:
                         params=params,
                         distributions=distributions,
                         state=TrialState.FAIL,
+                    )
+                )
+            elif past.status in {"QUEUED", "RUNNING"}:
+                optuna_study.add_trial(
+                    optuna.trial.create_trial(
+                        params=params,
+                        distributions=distributions,
+                        state=TrialState.RUNNING,
                     )
                 )
 
