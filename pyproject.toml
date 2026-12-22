@@ -12,6 +12,7 @@ dependencies = [
     "psutil>=5.9",
     "psycopg[binary,pool]>=3.2",
     "pyjwt>=2.8",
+    "optuna>=5.1.0",
 ]
 
 [dependency-groups]
