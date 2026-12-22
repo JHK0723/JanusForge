@@ -22,6 +22,33 @@
       "auto_delete": false,
       "internal": false,
       "arguments": {}
+    },
+    {
+      "name": "janus.retry.5s",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "janus.retry.30s",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "janus.retry.2m",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
     }
   ],
   "queues": [
@@ -93,6 +120,45 @@
       "arguments": {
         "x-queue-type": "quorum"
       }
+    },
+    {
+      "name": "retry.5s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 5000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "retry.30s",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 30000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-strategy": "at-least-once"
+      }
+    },
+    {
+      "name": "retry.2m",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-message-ttl": 120000,
+        "x-overflow": "reject-publish",
+        "x-dead-letter-exchange": "",
+        "x-dead-letter-strategy": "at-least-once"
+      }
     }
   ],
   "bindings": [
@@ -142,6 +208,30 @@
       "destination": "strategy.dead",
       "destination_type": "queue",
       "routing_key": "strategy",
+      "arguments": {}
+    },
+    {
+      "source": "janus.retry.5s",
+      "vhost": "/",
+      "destination": "retry.5s",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "janus.retry.30s",
+      "vhost": "/",
+      "destination": "retry.30s",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "janus.retry.2m",
+      "vhost": "/",
+      "destination": "retry.2m",
+      "destination_type": "queue",
+      "routing_key": "",
       "arguments": {}
     }
   ]

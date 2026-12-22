@@ -53,7 +53,7 @@ from Backend.api.worker_schemas import (
     UploadUrlResponse,
     WorkerHeartbeatRequest,
 )
-from Backend.events.handlers import on_trial_finished
+from Backend.events.inline import dispatch_after_commit
 from Backend.events.outbox import write_outbox
 from Backend.storage import ArtifactStore
 
@@ -424,7 +424,7 @@ def trial_result(
             },
         )
         # Same transaction as the status change (CLAUDE.md hard rule 7).
-        write_outbox(
+        event_id = write_outbox(
             conn,
             routing_key="trial.finished",
             team_id=row["team_id"],
@@ -440,8 +440,8 @@ def trial_result(
             request_id=get_request_id(request),
         )
     if state.events_inline:
-        # EVENTS_MODE=inline: run the strategy handler after the commit.
-        background.add_task(on_trial_finished, state.pool, row["study_id"], get_request_id(request))
+        # EVENTS_MODE=inline: run the event's handlers after the commit.
+        background.add_task(dispatch_after_commit, state.pool, event_id)
     return Response(status_code=204)
 
 

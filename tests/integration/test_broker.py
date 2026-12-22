@@ -1,4 +1,4 @@
-"""A10 end to end against a real RabbitMQ 4 with the management plugin.
+"""A10 and A11 end to end against a real RabbitMQ 4 with the management plugin.
 
 Loads infra/rabbitmq/definitions.json and purges its queues, so use a throwaway
 broker. Skips without TEST_AMQP_URL and TEST_RABBITMQ_API.
@@ -22,16 +22,29 @@ from pathlib import Path
 from typing import Any
 
 import pika
+import psycopg
 import pytest
+from fastapi.testclient import TestClient
 from pika.adapters.blocking_connection import BlockingChannel
 from psycopg import Connection
-from psycopg.rows import DictRow
+from psycopg.rows import DictRow, dict_row
 
 from Backend.events import broker
-from Backend.events.consumer import Event, run_consumer
+from Backend.events.consumer import (
+    ATTEMPT_HEADER,
+    ERROR_HEADER,
+    RETRY_STEPS,
+    RetryStep,
+    run_consumer,
+)
+from Backend.events.consumers import run_consumers
+from Backend.events.event import Event
 from Backend.events.outbox import write_outbox
 from Backend.events.relay import publish_pending, run_relay
+from Backend.main import create_app
+from Backend.storage import DevArtifactStore
 from tests.integration.test_outbox_relay import Pool, add_events, new_team, pending, pool, renames
+from tests.integration.test_study_api import SECRET, Member, create, trials_of, worker_for
 
 __all__ = ["pool"]  # the fixture
 
@@ -187,22 +200,144 @@ def test_a_duplicate_message_changes_nothing(pool: Pool, amqp_url: str) -> None:
     assert take(amqp_url, "results.dead") == []
 
 
-def test_a_failing_or_unreadable_message_is_dead_lettered(pool: Pool, amqp_url: str) -> None:
-    ids = add_events(pool, 1)
+FAST_RETRIES = tuple(RetryStep(step.exchange, 0.2) for step in RETRY_STEPS)
+
+
+def take_with_headers(url: str, queue: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    with open_channel(url) as channel:
+        method, properties, body = channel.basic_get(queue, auto_ack=True)
+        if method is None or properties is None or body is None:
+            return []
+        return [(json.loads(body), properties.headers or {})]
+
+
+def wait_for_dead(url: str, queue: str) -> list[tuple[dict[str, Any], dict[str, Any]]]:
+    dead: list[tuple[dict[str, Any], dict[str, Any]]] = []
+
+    def arrived() -> bool:
+        dead.extend(take_with_headers(url, queue))
+        return bool(dead)
+
+    wait_for(arrived)
+    return dead
+
+
+def test_a_message_that_always_fails_is_dead_lettered_after_capped_retries(
+    pool: Pool, amqp_url: str
+) -> None:
+    """The A11 acceptance check."""
+    [event_id] = add_events(pool, 1)
     assert relay_all(pool, amqp_url) == (1, 0)
+    calls: list[str] = []
+
+    def boom(conn: Connection[DictRow], event: Event) -> None:
+        calls.append(str(event.event_id))
+        rename(conn, event)
+        raise RuntimeError("boom")
+
+    with running(run_consumer, pool, amqp_url, "results", boom, retry_steps=FAST_RETRIES):
+        dead = wait_for_dead(amqp_url, "results.dead")
+    assert calls == [event_id] * 4  # the first try and three retries
+    [(body, headers)] = dead
+    assert body["event_id"] == event_id
+    assert (headers[ATTEMPT_HEADER], headers[ERROR_HEADER]) == (4, "RuntimeError")
+    assert take(amqp_url, "results") == []
+    # The other consumers of the same event are not affected by the retries.
+    assert [e["event_id"] for e in take(amqp_url, "strategy")] == [event_id]
+
+
+def test_a_message_that_fails_twice_is_handled_on_the_third_try(pool: Pool, amqp_url: str) -> None:
+    add_events(pool, 1)
+    assert relay_all(pool, amqp_url) == (1, 0)
+    events: list[Event] = []
+    done = threading.Event()
+
+    def flaky(conn: Connection[DictRow], event: Event) -> None:
+        events.append(event)
+        rename(conn, event)
+        if len(events) < 3:
+            raise RuntimeError("not yet")
+        done.set()
+
+    with running(run_consumer, pool, amqp_url, "results", flaky, retry_steps=FAST_RETRIES):
+        assert done.wait(20)
+    assert renames(pool, events[0]) == 1  # the failed tries left nothing behind
+    assert take(amqp_url, "results.dead") == []
+
+
+def test_an_unreadable_message_goes_straight_to_the_dead_letter_queue(
+    pool: Pool, amqp_url: str
+) -> None:
     marker = str(uuid.uuid4())
     with open_channel(amqp_url) as channel:
         channel.basic_publish("", "results", json.dumps({"junk": marker}).encode())
 
-    def boom(conn: Connection[DictRow], event: Event) -> None:
-        raise RuntimeError("boom")
+    def never(conn: Connection[DictRow], event: Event) -> None:
+        raise AssertionError("the handler must not run")
 
-    dead: list[dict[str, Any]] = []
+    with running(run_consumer, pool, amqp_url, "results", never):
+        dead = wait_for_dead(amqp_url, "results.dead")
+    [(body, headers)] = dead
+    assert body == {"junk": marker}
+    assert headers[ERROR_HEADER] == "BadEventError"
 
-    def both_dead() -> bool:
-        dead.extend(take(amqp_url, "results.dead"))
-        return len(dead) == 2
 
-    with running(run_consumer, pool, amqp_url, "results", boom):
-        wait_for(both_dead)
-    assert {e.get("event_id") or e.get("junk") for e in dead} == {ids[0], marker}
+def test_a_study_runs_to_the_end_through_the_broker(
+    pool: Pool, amqp_url: str, fresh_db_url: str, tmp_path: Path
+) -> None:
+    """EVENTS_MODE=rabbitmq: API, relay and consumers service together."""
+    app = create_app(
+        fresh_db_url,
+        store=DevArtifactStore(tmp_path),
+        jwt_secret=SECRET,
+        events_mode="rabbitmq",
+    )
+    with (
+        psycopg.connect(fresh_db_url, autocommit=True, row_factory=dict_row) as sql,
+        TestClient(app) as client,
+        running(run_relay, pool, amqp_url, interval_s=0.1),
+        running(run_consumers, pool, amqp_url, reap_interval_s=0.2),
+    ):
+        member = Member(sql)
+        study = create(client, member, caps={"max_trials": 10, "max_gpu_hours": 1})
+        auth = worker_for(client, sql, member.team_id)
+
+        def claim() -> dict[str, Any] | None:
+            r = client.post("/v1/trials/claim?wait=0", json={"slots_free": 1}, headers=auth)
+            return r.json() if r.status_code == 200 else None
+
+        # The first worker dies with this trial: the service's reaper must requeue it.
+        lost = claim()
+        assert lost is not None
+        sql.execute(
+            "update trials set lease_expires_at = now() - interval '1 second' where id = %s",
+            (lost["trial_id"],),
+        )
+
+        def study_done() -> bool:
+            job = claim()
+            if job is not None:
+                body = {
+                    "attempt": job["attempt"],
+                    "status": "FAILED",
+                    "error": "x",
+                    "gpu_seconds": 0,
+                }
+                r = client.post(f"/v1/trials/{job['trial_id']}/result", json=body, headers=auth)
+                assert r.status_code == 204, r.text
+            got = client.get(f"/v1/studies/{study['id']}", headers=member.headers).json()
+            return bool(got["status"] == "COMPLETED")
+
+        wait_for(study_done, timeout=40)
+        rows = trials_of(sql, study["id"])
+        assert len(rows) == 10  # 8 at creation, 2 proposed by the strategy consumer
+        assert {r["status"] for r in rows} == {"FAILED"}
+
+        def audited() -> bool:
+            row = sql.execute(
+                "select count(*) as n from events where study_id = %s", (study["id"],)
+            ).fetchone()
+            return row is not None and row["n"] == 10
+
+        wait_for(audited)
+    assert take(amqp_url, "results.dead") == take(amqp_url, "strategy.dead") == []

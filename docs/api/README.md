@@ -39,9 +39,9 @@ A worker that stops heartbeating loses its trial when the lease runs out (60 s b
 The outbox row is written in the same transaction as the status change. The old worker's next call gets `409 lease_lost`, or `409 stale_attempt` once another worker has claimed the trial (the claim raises `attempt`).
 
 **Who runs it.**
-- The API runs it at startup and then every 15 s, in both events modes (`create_app(reaper_interval_seconds=...)`; `None` turns it off).
-- Several API instances are safe: rows are locked with `SKIP LOCKED`, so no trial is reaped twice.
-- With `EVENTS_MODE=inline`, the API also runs the strategy handler for each study that lost a trial for good, so the strategy can propose a replacement or finish the study. With `rabbitmq`, the strategy consumer (A11) does that from the `trial.finished` event.
+- With `EVENTS_MODE=inline`, the API runs it at startup and then every 15 s (`create_app(reaper_interval_seconds=...)`; `None` turns it off). With `rabbitmq`, the consumers service does (`docs/events/README.md`).
+- Several instances are safe: rows are locked with `SKIP LOCKED`, so no trial is reaped twice.
+- In both modes the strategy handler then reacts to the `trial.finished` event of a trial lost for good: it proposes a replacement or finishes the study.
 - The function writes its own events, so `pg_cron` can also call it where the host has it.
 
 ## Study API (A12)
@@ -71,7 +71,7 @@ Checks on create (`422 validation_error`):
 - It calls `SearchStrategy.propose` with the trial history in insertion order (`trials.seq`).
 - It inserts the trials with one `trial.queued` outbox row each.
 - When nothing is running and nothing is left to propose, the study becomes `COMPLETED` with a `study.stopped` event.
-- It runs when a study is created and after every stored result. With `EVENTS_MODE=inline` (the default) the API runs it after the result commits; with `rabbitmq` the strategy consumer (A11) will.
+- It runs when a study is created and after every stored result. With `EVENTS_MODE=inline` (the default) the API runs it after the result commits; with `rabbitmq` the strategy consumer does.
 - It works from database state, so running it twice changes nothing.
 
 ### Stored study refs (for A12)
