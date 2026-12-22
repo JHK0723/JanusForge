@@ -30,6 +30,36 @@ DATABASE_URL=postgresql://... uv run uvicorn Backend.main:app --reload
 | Upload URL | Path `trials/{trial_id}/{attempt}/{name}`. Until A17 the URL is a dev store on the API itself (HMAC-signed with a per-process key, 5 minutes, exact size). |
 | Result | Stores the outcome, clears the lease and writes one `trial.finished` outbox row in the same transaction. Every artifact must be a path returned by upload URL for this attempt. Sending the same attempt's result again answers `204` and changes nothing (the first report wins). |
 
+## Study API (A12)
+
+Researcher calls carry a Supabase access token: `Authorization: Bearer <jwt>`. The API verifies it locally with `SUPABASE_JWT_SECRET` (HS256, audience `authenticated`, `exp` and `sub` required) and finds the caller's team in `members`. Until A15: one team per user (several teams gives `403`), and every query filters on the caller's team itself. A15 adds JWKS keys, roles and row-level security.
+
+| Call | Behaviour |
+| --- | --- |
+| `POST /v1/studies` | Body as in Contract.md section 8. `201` with the study. The study and its first trials are stored in one transaction. |
+| `GET /v1/studies?limit=&cursor=` | The team's studies, newest first. `limit` 1 to 200 (default 50). `{items, next_cursor}`; pass `next_cursor` back as `cursor`. |
+| `GET /v1/studies/{id}` | One study with `trial_counts` and `best_metric`. Another team's study: `404`. |
+
+Checks on create (`422 validation_error`):
+- `search_space` must pass `Backend/search` validation. It may have at most 64 parameters and 1,000 choices per categorical, numbers up to 1e15 in magnitude, and at most 64 KB together with `strategy.config`.
+- `dataset_ref.url` must be `https` with a host, at most 2,048 characters.
+- `caps.max_gpu_hours` must be above 0.
+- Strategy: only `random` for now (`tpe` and `llm` arrive with B12 and B13).
+- `max_llm_tokens` is only allowed with `llm`.
+- `image` must be a curated sandbox image. Default: the CPU or GPU image per `requirements`.
+- `limits` at most 64 cpus, 512 GB and 24 hours per trial. Default: 2 cpus, 4 GB, 3600 s.
+- `code_ref.upload_id` must be a UUID. It is stored as `{"kind": "storage", "path": "teams/<team_id>/uploads/<upload_id>/code.zip"}`, inside the caller's team, so another team's upload can never be named. The upload endpoint itself is A17.
+- `seed` is optional. Without it a random seed is chosen and stored, so proposals can be replayed.
+
+**Proposing trials.** `Backend/studies/proposals.py` keeps up to 8 trials per study `QUEUED` or `RUNNING`.
+- It never exceeds `max_trials` (failed trials count).
+- It stops proposing once the GPU seconds reported for the study reach `max_gpu_hours`. When nothing is left running, the study is `STOPPED_AT_CAP` with `stop_reason` `max_gpu_hours`. A16 moves this sum to `usage_ledger`.
+- It calls `SearchStrategy.propose` with the trial history in insertion order (`trials.seq`).
+- It inserts the trials with one `trial.queued` outbox row each.
+- When nothing is running and nothing is left to propose, the study becomes `COMPLETED` with a `study.stopped` event.
+- It runs when a study is created and after every stored result. With `EVENTS_MODE=inline` (the default) the API runs it after the result commits; with `rabbitmq` the strategy consumer (A11) will.
+- It works from database state, so running it twice changes nothing.
+
 ### Stored study refs (for A12)
 
 A claim builds the assignment from the study row, so `studies` only accepts refs a worker can use (migration `20261210140000_study_refs_claimable.sql`):

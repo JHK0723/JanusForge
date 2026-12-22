@@ -39,9 +39,29 @@ def test_error_descriptions_do_not_depend_on_python_version() -> None:
     assert error_responses(422)[422]["description"] == "Unprocessable Content"
 
 
-def test_real_api_and_mock_publish_the_same_spec() -> None:
-    """The worker is built against the mock: it must stay a faithful stand-in."""
-    assert create_app().openapi() == create_mock_app().openapi()
+def test_mock_matches_the_real_worker_api() -> None:
+    """The worker is built against the mock: it must stay a faithful stand-in.
+
+    The mock covers only the worker API, so compare those paths and every schema
+    they use; the researcher API (studies) exists only in the real app.
+    """
+    real, mock = create_app().openapi(), create_mock_app().openapi()
+    assert set(mock["paths"]) == WORKER_PATHS
+    for path in WORKER_PATHS:
+        assert real["paths"][path] == mock["paths"][path], path
+    for name, schema in mock["components"]["schemas"].items():
+        assert real["components"]["schemas"][name] == schema, name
+    assert (
+        real["components"]["securitySchemes"]["HTTPBearer"]
+        == (mock["components"]["securitySchemes"]["HTTPBearer"])
+    )
+
+
+def test_spec_has_the_study_endpoints() -> None:
+    spec = json.loads(SPEC_PATH.read_text(encoding="utf-8"))
+    assert {"post", "get"} <= set(spec["paths"]["/v1/studies"])
+    assert "get" in spec["paths"]["/v1/studies/{study_id}"]
+    assert "SupabaseJWT" in spec["components"]["securitySchemes"]
 
 
 def test_dev_storage_is_not_in_the_spec() -> None:

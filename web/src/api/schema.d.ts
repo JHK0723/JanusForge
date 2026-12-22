@@ -106,6 +106,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/studies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the team's studies, newest first */
+        get: operations["list_studies_v1_studies_get"];
+        put?: never;
+        /** Create a study and queue its first trials */
+        post: operations["create_study_v1_studies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/studies/{study_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read one study of the team */
+        get: operations["get_study_v1_studies__study_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -153,6 +188,18 @@ export interface components {
             ram_gb: number;
             /** Gpu */
             gpu?: string | null;
+        };
+        /** Caps */
+        Caps: {
+            /** Max Trials */
+            max_trials: number;
+            /** Max Gpu Hours */
+            max_gpu_hours: number;
+            /**
+             * Max Llm Tokens
+             * @default 0
+             */
+            max_llm_tokens: number;
         };
         /** ClaimRequest */
         ClaimRequest: {
@@ -285,6 +332,151 @@ export interface components {
              */
             artifacts?: string[];
         };
+        /** StrategyIn */
+        StrategyIn: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "random" | "tpe" | "llm";
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            };
+        };
+        /** Study */
+        Study: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ACTIVE" | "STOPPED_AT_CAP" | "COMPLETED" | "CANCELLED" | "FAILED";
+            /** Stop Reason */
+            stop_reason: string | null;
+            code_ref: components["schemas"]["CodeRef"];
+            dataset_ref: components["schemas"]["DatasetRef"];
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "minimize" | "maximize";
+            /** Search Space */
+            search_space: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /**
+             * Strategy Type
+             * @enum {string}
+             */
+            strategy_type: "random" | "tpe" | "llm";
+            /** Strategy Config */
+            strategy_config: {
+                [key: string]: unknown;
+            };
+            caps: components["schemas"]["Caps"];
+            requirements: components["schemas"]["Requirements"];
+            reproduce_tolerance: components["schemas"]["Tolerance"];
+            /** Image */
+            image: string;
+            limits: components["schemas"]["Limits"];
+            /** Seed */
+            seed: number;
+            /**
+             * Created By
+             * Format: uuid
+             */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Finished At */
+            finished_at: string | null;
+            trial_counts: components["schemas"]["TrialCounts"];
+            /**
+             * Best Metric
+             * @description Best metric of a SUCCEEDED trial, by the study's direction.
+             */
+            best_metric: number | null;
+        };
+        /**
+         * StudyCreate
+         * @description Body of POST /v1/studies (Contract.md section 8).
+         */
+        StudyCreate: {
+            /** Name */
+            name: string;
+            code_ref: components["schemas"]["UploadCodeRef"];
+            dataset_ref: components["schemas"]["DatasetRef"];
+            /**
+             * Direction
+             * @enum {string}
+             */
+            direction: "minimize" | "maximize";
+            /**
+             * Search Space
+             * @description Parameter name to spec; meaning owned by Backend/search (Person B).
+             */
+            search_space: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            strategy: components["schemas"]["StrategyIn"];
+            caps: components["schemas"]["Caps"];
+            requirements?: components["schemas"]["Requirements"];
+            reproduce_tolerance?: components["schemas"]["Tolerance"];
+            /**
+             * Image
+             * @description A curated sandbox image. Default: the CPU or GPU image per requirements.
+             */
+            image?: string | null;
+            /**
+             * @description Per-trial container limits.
+             * @default {
+             *       "cpus": 2,
+             *       "memory_gb": 4,
+             *       "timeout_s": 3600
+             *     }
+             */
+            limits: components["schemas"]["Limits"];
+            /**
+             * Seed
+             * @description Seed for the strategy. Default: a random seed, stored with the study.
+             */
+            seed?: number | null;
+        };
+        /** StudyList */
+        StudyList: {
+            /** Items */
+            items: components["schemas"]["Study"][];
+            /** Next Cursor */
+            next_cursor: string | null;
+        };
+        /** Tolerance */
+        Tolerance: {
+            /**
+             * Mode
+             * @default relative
+             * @enum {string}
+             */
+            mode: "relative" | "absolute";
+            /**
+             * Value
+             * @default 0.02
+             */
+            value: number;
+        };
         /**
          * TrialAssignment
          * @description Response of a successful claim.
@@ -323,6 +515,34 @@ export interface components {
             image: string;
             limits: components["schemas"]["Limits"];
         };
+        /** TrialCounts */
+        TrialCounts: {
+            /**
+             * Queued
+             * @default 0
+             */
+            queued: number;
+            /**
+             * Running
+             * @default 0
+             */
+            running: number;
+            /**
+             * Succeeded
+             * @default 0
+             */
+            succeeded: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Cancelled
+             * @default 0
+             */
+            cancelled: number;
+        };
         /** TrialHeartbeatRequest */
         TrialHeartbeatRequest: {
             /** Attempt */
@@ -335,6 +555,22 @@ export interface components {
              * Format: date-time
              */
             lease_expires_at: string;
+        };
+        /**
+         * UploadCodeRef
+         * @description Training code uploaded before the study is created.
+         */
+        UploadCodeRef: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "upload";
+            /**
+             * Upload Id
+             * Format: uuid
+             */
+            upload_id: string;
         };
         /** UploadUrlRequest */
         UploadUrlRequest: {
@@ -688,6 +924,165 @@ export interface operations {
             };
             /** @description Conflict */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_studies_v1_studies_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StudyList"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    create_study_v1_studies_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StudyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Study"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_study_v1_studies__study_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                study_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Study"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

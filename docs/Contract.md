@@ -136,9 +136,14 @@ Created through `POST /v1/studies`. A owns the envelope; B owns the meaning of `
   "strategy": {"type": "random", "config": {}},
   "caps": {"max_trials": 50, "max_gpu_hours": 10, "max_llm_tokens": 0},
   "requirements": {"min_vram_gb": 0, "min_ram_gb": 0, "requires_gpu": false},
-  "reproduce_tolerance": {"mode": "relative", "value": 0.02}
+  "reproduce_tolerance": {"mode": "relative", "value": 0.02},
+  "image": "janusforge/python-cpu:3.12",
+  "limits": {"cpus": 2, "memory_gb": 4, "timeout_s": 3600},
+  "seed": 42
 }
 ```
+
+`image`, `limits` and `seed` are optional. `image` must be a curated sandbox image (default: the CPU or GPU image, per `requirements`). `limits` apply to each trial's container (default 2 cpus, 4 GB, 3600 s). Without `seed` the server picks one and stores it.
 
 `strategy.type` is one of `random`, `tpe`, `llm`. Caps are enforced on the server before any trial is proposed. Training code reads its parameters from the `JANUS_TRIAL_PARAMS` environment variable (JSON) and prints `METRIC=<float>`; the last such line wins.
 
