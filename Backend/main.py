@@ -7,6 +7,8 @@ applied. Workers never get that URL: they only hold a worker token.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -25,6 +27,7 @@ from Backend.api.worker_api import (
     trials,
     workers,
 )
+from Backend.events.reaper import REAP_INTERVAL_SECONDS, run_reaper
 from Backend.storage import ArtifactStore, DevArtifactStore, UploadRejectedError
 
 
@@ -65,6 +68,7 @@ def create_app(
     claim_poll_seconds: float = 1.0,
     jwt_secret: str | None = None,
     events_mode: str | None = None,
+    reaper_interval_seconds: float | None = REAP_INTERVAL_SECONDS,
 ) -> FastAPI:
     artifact_store = store if store is not None else DevArtifactStore()
 
@@ -86,9 +90,21 @@ def create_app(
             events_inline=mode == "inline",
         )
         app.state.jwt_secret = jwt_secret or os.environ.get("SUPABASE_JWT_SECRET")
+        # A9: requeue or fail expired leases. None turns it off (tests drive it).
+        reaper = (
+            asyncio.create_task(
+                run_reaper(pool, interval_s=reaper_interval_seconds, inline_events=mode == "inline")
+            )
+            if reaper_interval_seconds
+            else None
+        )
         try:
             yield
         finally:
+            if reaper is not None:
+                reaper.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await reaper
             pool.close()
 
     app = FastAPI(

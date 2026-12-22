@@ -65,7 +65,7 @@ Mission: the server is correct under concurrency and failure, can be seen into, 
 | --- | --- | --- | --- | --- | --- |
 | A7 | SQL claim function | One function claims with `FOR UPDATE SKIP LOCKED`, matches requirements, sets lease and increments `attempt`; a concurrency test with many parallel claims never hands a trial out twice | `db-engineer` | A2 | done |
 | A8 | Real worker API | Endpoints in `Contract.md` section 6 replace the mock; fencing returns `stale_attempt` and `lease_lost`; claim long-polls up to `wait` | `api-engineer` | A7 | done |
-| A9 | Lease reaper | A `reap_expired_leases()` SQL function requeues expired leases and fails trials after the retry limit; the consumers service calls it on a timer; a test kills a lease and sees the requeue | `db-engineer` | A7 | todo |
+| A9 | Lease reaper | A `reap_expired_leases()` SQL function requeues expired leases and fails trials after the retry limit; the consumers service calls it on a timer; a test kills a lease and sees the requeue | `db-engineer` | A7 | done |
 | A10 | Outbox, relay and queues | State changes write `outbox` rows in the same transaction; the relay publishes with confirms; `infra/rabbitmq/definitions.json` loads; consumers are idempotent on `event_id` | `messaging-engineer` | A2 | todo |
 | A11b | Inline events mode | `EVENTS_MODE=inline` runs the same handlers inside the API process after commit and from a periodic trigger; the same tests pass in both modes | `messaging-engineer` | A11 | todo |
 | A11 | Results consumer and dead-letter | `trial.finished` is processed; a message that always fails ends in the dead-letter queue after capped retries | `messaging-engineer` | A10 | todo |
