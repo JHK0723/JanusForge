@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import os
-import platform
 import re
 import shutil
 import stat
@@ -57,10 +57,11 @@ def _docker_host_env() -> dict[str, str]:
 
 _RUNTIME_META_CACHE: dict[str, tuple[str, dict[str, str]]] = {}
 _RUNTIME_META_LOCK = threading.Lock()
+_logger = logging.getLogger("janus.sandbox.runner")
 
 
 def inspect_image_digest(image: str, timeout_s: float = 5.0) -> str:
-    """Return the pinned image digest from Docker, falling back to the image tag."""
+    """Return the pinned image digest from Docker, or 'unknown' if unavailable."""
     validate_image(image)
     try:
         proc = subprocess.run(  # noqa: S603
@@ -78,13 +79,15 @@ def inspect_image_digest(image: str, timeout_s: float = 5.0) -> str:
             timeout=timeout_s,
             check=False,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return image
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        _logger.warning("Could not inspect image digest for %s: %s", image, exc)
+        return "unknown"
     if proc.returncode != 0:
-        return image
+        _logger.warning("Docker image inspect failed for %s (exit %s)", image, proc.returncode)
+        return "unknown"
     raw = proc.stdout.strip()
     if "|" not in raw:
-        return raw or image
+        return raw or "unknown"
     repo_digests_raw, image_id = raw.split("|", 1)
     try:
         repo_digests = json.loads(repo_digests_raw)
@@ -95,7 +98,7 @@ def inspect_image_digest(image: str, timeout_s: float = 5.0) -> str:
         if first:
             return first
     cleaned_id = image_id.strip()
-    return cleaned_id or image
+    return cleaned_id or "unknown"
 
 
 def inspect_runtime_metadata(
@@ -154,17 +157,20 @@ def inspect_runtime_metadata(
             timeout=timeout_s,
             check=False,
         )
-    except (FileNotFoundError, subprocess.TimeoutExpired):
-        return platform.python_version(), {}
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        _logger.warning("Runtime metadata probe failed for %s: %s", image, exc)
+        return "unknown", {}
     if proc.returncode != 0:
-        return platform.python_version(), {}
+        _logger.warning("Runtime metadata probe exited %s for %s", proc.returncode, image)
+        return "unknown", {}
     try:
         payload = json.loads(proc.stdout.strip().splitlines()[-1])
-    except (IndexError, json.JSONDecodeError):
-        return platform.python_version(), {}
+    except (IndexError, json.JSONDecodeError) as exc:
+        _logger.warning("Malformed runtime metadata output for %s: %s", image, exc)
+        return "unknown", {}
     if not isinstance(payload, dict):
-        return platform.python_version(), {}
-    py_ver = str(payload.get("python_version") or platform.python_version())
+        return "unknown", {}
+    py_ver = str(payload.get("python_version") or "unknown")
     raw_libs = payload.get("libraries")
     libs: dict[str, str] = {}
     if isinstance(raw_libs, dict):

@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import platform
 import re
 import threading
 from collections.abc import Mapping
@@ -80,23 +79,24 @@ def build_repro_bundle(
     image_digest: str | None = None,
     python_version: str | None = None,
     libraries: Mapping[str, str] | None = None,
+    gpu_index: int | None = None,
 ) -> dict[str, Any]:
     """Assemble a Contract.md section 10 reproducibility bundle."""
     gpus = hardware.get("gpus") or []
-    gpu_name = gpus[0]["name"] if gpus else None
+    gpu_name: str | None = None
+    if gpus:
+        if gpu_index is not None:
+            matched = next((g for g in gpus if int(g["index"]) == gpu_index), None)
+            gpu_name = matched["name"] if matched is not None else gpus[0]["name"]
+        else:
+            gpu_name = gpus[0]["name"]
     return {
         "code_sha256": code_sha256,
-        "image_digest": (
-            image_digest
-            if image_digest is not None
-            else str(assignment.get("image") or "python:3.12-slim")
-        ),
+        "image_digest": image_digest if image_digest is not None else "unknown",
         "dataset_sha256": dataset_sha256,
         "seed": int(assignment.get("seed", 0)),
         "params": dict(assignment.get("params") or {}),
-        "python_version": (
-            python_version if python_version is not None else platform.python_version()
-        ),
+        "python_version": python_version if python_version is not None else "unknown",
         "libraries": dict(libraries) if libraries is not None else {},
         "hardware": {
             "cpu_cores": int(hardware["cpu_cores"]),
@@ -115,6 +115,7 @@ def execute_trial(
     *,
     cancel_event: threading.Event | None = None,
     dataset_sha256: str = "",
+    gpu_index: int | None = None,
 ) -> TrialExecutionResult:
     """Run train.py inside the Docker sandbox and collect metric, artifacts, and bundle.
 
@@ -143,7 +144,10 @@ def execute_trial(
     requirements = assignment.get("requirements") or {}
     gpus = hardware.get("gpus") or []
     requires_gpu = bool(requirements.get("requires_gpu", False))
-    gpu_index = gpus[0]["index"] if (gpus and requires_gpu) else None
+    selected_gpu_index: int | None = None
+    if gpus and requires_gpu:
+        raw_gpu_idx = gpu_index if gpu_index is not None else assignment.get("gpu_index")
+        selected_gpu_index = int(raw_gpu_idx) if raw_gpu_idx is not None else int(gpus[0]["index"])
 
     env = _build_trial_env("/workspace/data", "/workspace/outputs", params, attempt)
     env["JANUS_SEED"] = str(int(assignment.get("seed", 0)))
@@ -159,8 +163,14 @@ def execute_trial(
             "pids": int(limits_raw.get("pids") or _DEFAULT_PIDS_LIMIT),
             "timeout_s": int(limits_raw.get("timeout_s") or 3600),
         },
-        "gpu_index": gpu_index,
+        "gpu_index": selected_gpu_index,
     }
+
+    image_digest = inspect_image_digest(spec["image"])
+    python_version, libraries = inspect_runtime_metadata(
+        spec["image"],
+        image_digest=image_digest,
+    )
 
     started_at = datetime.now(UTC)
     run_res = run_in_sandbox(spec, cancel_event=cancel_event)
@@ -168,7 +178,7 @@ def execute_trial(
 
     stdout_path = Path(run_res["stdout_path"]) if run_res["stdout_path"] else None
     duration_s = float(run_res["duration_s"])
-    gpu_seconds = round(duration_s, 3) if gpu_index is not None else 0.0
+    gpu_seconds = round(duration_s, 3) if selected_gpu_index is not None else 0.0
 
     if cancel_event is not None and cancel_event.is_set():
         return TrialExecutionResult(
@@ -220,11 +230,6 @@ def execute_trial(
             stdout_path=stdout_path,
         )
 
-    image_digest = inspect_image_digest(spec["image"])
-    python_version, libraries = inspect_runtime_metadata(
-        spec["image"],
-        image_digest=image_digest,
-    )
     bundle = build_repro_bundle(
         assignment=assignment,
         hardware=hardware,
@@ -235,6 +240,7 @@ def execute_trial(
         image_digest=image_digest,
         python_version=python_version,
         libraries=libraries,
+        gpu_index=selected_gpu_index,
     )
     return TrialExecutionResult(
         ok=True,

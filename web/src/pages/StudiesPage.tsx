@@ -1,10 +1,19 @@
 import { Link } from "react-router-dom";
-import { useStudies } from "../api/studies";
+import { useInfiniteStudies } from "../api/studies";
 import { StatusBadge } from "../components/StatusBadge";
 
 export function StudiesPage() {
-  const { data, isLoading, isError, error, refetch } = useStudies();
-  const studies = data?.items ?? [];
+  const {
+    data,
+    isLoading,
+    isError,
+    error,
+    refetch,
+    hasNextPage,
+    fetchNextPage,
+    isFetchingNextPage,
+  } = useInfiniteStudies();
+  const studies = data?.pages.flatMap((page) => page.items) ?? [];
 
   return (
     <section aria-labelledby="studies-heading" className="space-y-6">
@@ -67,46 +76,60 @@ export function StudiesPage() {
       )}
 
       {!isLoading && !isError && studies.length > 0 && (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {studies.map((study) => {
-            const counts = study.trial_counts;
-            return (
-              <li key={study.id}>
-                <Link
-                  to={`/studies/${study.id}`}
-                  className="block rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm transition-colors hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-400"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="font-medium text-white">{study.name}</h2>
-                    <StatusBadge status={study.status} />
-                  </div>
-                  <p className="mt-2 text-xs text-slate-400">
-                    Strategy: {study.strategy_type} · Direction: {study.direction}
-                  </p>
-                  <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-800 pt-3 text-xs">
-                    <div>
-                      <dt className="text-slate-400">Queued</dt>
-                      <dd className="font-medium text-slate-100">{counts.queued ?? 0}</dd>
+        <>
+          <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {studies.map((study) => {
+              const counts = study.trial_counts;
+              return (
+                <li key={study.id}>
+                  <Link
+                    to={`/studies/${study.id}`}
+                    className="block rounded-xl border border-slate-800 bg-slate-900 p-4 shadow-sm transition-colors hover:border-slate-600 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <h2 className="font-medium text-white">{study.name}</h2>
+                      <StatusBadge status={study.status} />
                     </div>
-                    <div>
-                      <dt className="text-slate-400">Running</dt>
-                      <dd className="font-medium text-slate-100">{counts.running ?? 0}</dd>
-                    </div>
-                    <div>
-                      <dt className="text-slate-400">Succeeded</dt>
-                      <dd className="font-medium text-slate-100">{counts.succeeded ?? 0}</dd>
-                    </div>
-                  </dl>
-                  {study.best_metric !== null && (
-                    <p className="mt-2 text-xs font-medium text-indigo-300">
-                      Best metric: {study.best_metric}
+                    <p className="mt-2 text-xs text-slate-400">
+                      Strategy: {study.strategy_type} · Direction: {study.direction}
                     </p>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
+                    <dl className="mt-3 grid grid-cols-3 gap-2 border-t border-slate-800 pt-3 text-xs">
+                      <div>
+                        <dt className="text-slate-400">Queued</dt>
+                        <dd className="font-medium text-slate-100">{counts.queued ?? 0}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">Running</dt>
+                        <dd className="font-medium text-slate-100">{counts.running ?? 0}</dd>
+                      </div>
+                      <div>
+                        <dt className="text-slate-400">Succeeded</dt>
+                        <dd className="font-medium text-slate-100">{counts.succeeded ?? 0}</dd>
+                      </div>
+                    </dl>
+                    {study.best_metric !== null && (
+                      <p className="mt-2 text-xs font-medium text-indigo-300">
+                        Best metric: {study.best_metric}
+                      </p>
+                    )}
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          {hasNextPage && (
+            <div className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={isFetchingNextPage}
+                onClick={() => void fetchNextPage()}
+                className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-2 text-sm font-medium text-slate-200 hover:border-slate-500 hover:text-white focus:outline-none focus:ring-2 focus:ring-indigo-400 disabled:opacity-60"
+              >
+                {isFetchingNextPage ? "Loading..." : "Load more"}
+              </button>
+            </div>
+          )}
+        </>
       )}
     </section>
   );

@@ -4,17 +4,64 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import ipaddress
+import socket
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import requests
 
 _DOWNLOAD_TIMEOUT_S = (10.0, 60.0)
+_MAX_REDIRECTS = 5
+_REDIRECT_STATUS_CODES = frozenset({301, 302, 303, 307, 308})
 DEFAULT_MAX_DATASET_BYTES = 500 * 1024 * 1024
 DEFAULT_MAX_UNCOMPRESSED_BYTES = 1024 * 1024 * 1024
+
+
+def _is_disallowed_ip(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not addr.is_global
+
+
+def _validate_public_url(url: str, *, allow_unresolved: bool = False) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or not parsed.hostname:
+        raise ValueError(f"Invalid dataset URL: {url!r}")
+
+    hostname = parsed.hostname.strip().lower()
+    if hostname == "localhost" or hostname.endswith(".localhost"):
+        raise ValueError(f"Disallowed dataset host (loopback/local): {hostname!r}")
+
+    try:
+        ip_literal = ipaddress.ip_address(hostname)
+    except ValueError:
+        ip_literal = None
+
+    if ip_literal is not None:
+        if _is_disallowed_ip(ip_literal):
+            raise ValueError(f"Disallowed dataset IP address: {hostname!r}")
+        return
+
+    try:
+        infos = socket.getaddrinfo(hostname, parsed.port or 443, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        if allow_unresolved:
+            return
+        raise ValueError(f"Could not resolve dataset host {hostname!r}: {exc}") from exc
+
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr:
+            continue
+        ip_str = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            resolved_ip = ipaddress.ip_address(ip_str)
+        except ValueError:
+            continue
+        if _is_disallowed_ip(resolved_ip):
+            raise ValueError(f"Disallowed dataset host {hostname!r} resolving to {ip_str!r}")
 
 
 def _safe_extract_zip(
@@ -65,16 +112,37 @@ def prepare_dataset(
         raise ValueError(f"Unsupported dataset_ref kind: {kind!r}")
 
     url = str(dataset_ref.get("url") or "").strip()
-    parsed = urlparse(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        raise ValueError(f"Invalid dataset URL: {url!r}")
+    _validate_public_url(url, allow_unresolved=session is not None)
 
+    http = session or requests.Session()
+    current_url = url
+    resp: requests.Response | None = None
+    for _ in range(_MAX_REDIRECTS + 1):
+        _validate_public_url(current_url, allow_unresolved=session is not None)
+        resp = http.get(
+            current_url,
+            stream=True,
+            timeout=_DOWNLOAD_TIMEOUT_S,
+            allow_redirects=False,
+        )
+        if getattr(resp, "status_code", None) in _REDIRECT_STATUS_CODES:
+            location = resp.headers.get("Location")
+            resp.close()
+            if not location:
+                raise ValueError(f"Redirect response ({resp.status_code}) missing Location header")
+            current_url = urljoin(current_url, location)
+            resp = None
+            continue
+        break
+
+    if resp is None:
+        raise ValueError(f"Too many redirects (>{_MAX_REDIRECTS}) while fetching dataset")
+
+    parsed = urlparse(current_url)
     raw_name = Path(parsed.path).name
     filename = raw_name if raw_name not in {"", ".", ".."} else "dataset.bin"
     dest_path = data_dir / filename
 
-    http = session or requests.Session()
-    resp = http.get(url, stream=True, timeout=_DOWNLOAD_TIMEOUT_S)
     resp.raise_for_status()
 
     content_length = getattr(resp, "headers", {}).get("Content-Length")

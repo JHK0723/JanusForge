@@ -245,6 +245,17 @@ class BackendClient:
 
     def upload_artifact(self, trial_id: str, attempt: int, file_path: Path) -> str:
         """Request a signed upload URL and PUT file bytes to it. Returns storage path."""
+        reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        try:
+            lst = os.lstat(file_path)
+        except OSError as exc:
+            raise UploadError(f"Cannot stat artifact {file_path.name}: {exc}") from exc
+
+        if stat.S_ISLNK(lst.st_mode) or not stat.S_ISREG(lst.st_mode) or lst.st_nlink > 1:
+            raise UploadError(f"Refusing non-regular or hardlinked artifact {file_path.name}")
+        if reparse_flag and ((getattr(lst, "st_file_attributes", 0) or 0) & reparse_flag):
+            raise UploadError(f"Refusing reparse-point artifact {file_path.name}")
+
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
         try:
             fd = os.open(file_path, flags)
@@ -255,8 +266,9 @@ class BackendClient:
             st = os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink > 1:
                 raise UploadError(f"Refusing non-regular or hardlinked artifact {file_path.name}")
-            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-            if reparse_flag and (getattr(st, "st_file_attributes", 0) & reparse_flag):
+            if lst.st_ino and lst.st_dev and (st.st_ino != lst.st_ino or st.st_dev != lst.st_dev):
+                raise UploadError(f"Artifact changed or linked during open: {file_path.name}")
+            if reparse_flag and ((getattr(st, "st_file_attributes", 0) or 0) & reparse_flag):
                 raise UploadError(f"Refusing reparse-point artifact {file_path.name}")
             size_bytes = st.st_size
             upload_meta = self.request_upload_url(

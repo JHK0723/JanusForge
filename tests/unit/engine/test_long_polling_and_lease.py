@@ -77,6 +77,12 @@ def test_compute_heartbeat_interval_scales_with_lease_expiry() -> None:
         min_interval_s=0.5,
         now=now,
     ) == pytest.approx(0.5)
+    assert compute_heartbeat_interval(
+        (now - timedelta(seconds=5)).isoformat(),
+        max_interval_s=15.0,
+        min_interval_s=0.5,
+        now=now,
+    ) == pytest.approx(0.5)
     assert compute_heartbeat_interval("not-a-date", max_interval_s=15.0, now=now) == 15.0
     assert compute_heartbeat_interval(None, max_interval_s=15.0, now=now) == 15.0
 
@@ -112,13 +118,44 @@ def test_run_loop_long_polls_and_backs_off_with_jitter(
 
     monkeypatch.setattr(service.stop_event, "wait", fake_wait)
 
-    service._run_loop(claim_wait_s=25)
+    service._run_loop(claim_wait_s=0)
 
-    assert waits_seen == [25, 25, 25, 25]
+    assert waits_seen == [0, 0, 0, 0]
     assert len(delays_seen) == 3
     assert 0.125 <= delays_seen[0] <= 0.25
     assert 0.25 <= delays_seen[1] <= 0.5
     assert 1.0 <= delays_seen[2] <= 1.25
+
+
+def test_run_loop_skips_extra_sleep_after_empty_long_poll(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = BackendClient(settings=_settings(tmp_path), session=_mock_session())
+    client.worker_id = str(WORKER_ID)
+    service = WorkerService(settings=_settings(tmp_path), client=client, hardware=_hw())
+
+    delays_seen: list[float] = []
+    calls = 0
+
+    def fake_run_once(*, claim_wait_s: int = 20) -> bool:
+        nonlocal calls
+        calls += 1
+        service._last_poll_waited = claim_wait_s > 0
+        if calls >= 2:
+            service.stop_event.set()
+        return False
+
+    monkeypatch.setattr(service, "run_once", fake_run_once)
+
+    def fake_wait(delay: float | None = None) -> bool:
+        delays_seen.append(float(delay or 0.0))
+        return False
+
+    monkeypatch.setattr(service.stop_event, "wait", fake_wait)
+
+    service._run_loop(claim_wait_s=20)
+    assert delays_seen == []
 
 
 def test_claim_wait_is_clamped_to_api_max(

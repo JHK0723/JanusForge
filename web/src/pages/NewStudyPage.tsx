@@ -153,6 +153,9 @@ export function NewStudyPage() {
               placeholder="11111111-1111-4111-8111-111111111111"
               className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
             />
+            <p className="mt-1 text-xs text-slate-400">
+              Uploads arrive with A17; studies submitted before then cannot run.
+            </p>
           </div>
 
           <div>
@@ -198,8 +201,12 @@ export function NewStudyPage() {
               className="mt-1 block w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
             >
               <option value="random">random</option>
-              <option value="tpe">tpe (coming in B12)</option>
-              <option value="llm">llm (coming in B15)</option>
+              <option value="tpe" disabled>
+                tpe (coming in B12)
+              </option>
+              <option value="llm" disabled>
+                llm (coming in B15)
+              </option>
             </select>
           </div>
         </div>

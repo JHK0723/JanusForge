@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import platform
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -67,7 +66,7 @@ def test_inspect_image_digest_falls_back_to_image_id_then_tag(
         "run",
         lambda *_a, **_kw: _completed(returncode=1),
     )
-    assert sandbox_runner.inspect_image_digest("python:3.12-slim") == "python:3.12-slim"
+    assert sandbox_runner.inspect_image_digest("python:3.12-slim") == "unknown"
 
 
 def test_inspect_runtime_metadata_parses_and_caches_by_digest(
@@ -124,7 +123,7 @@ def test_inspect_runtime_metadata_falls_back_when_docker_fails(
         "python:3.12-slim",
         image_digest="python@sha256:faildigest",
     )
-    assert py_ver == platform.python_version()
+    assert py_ver == "unknown"
     assert libs == {}
 
 
@@ -213,3 +212,65 @@ def test_execute_trial_produces_complete_contract_bundle(
     assert validated.image_digest == "python@sha256:deadbeef"
     assert validated.python_version == "3.12.8"
     assert validated.libraries == {"numpy": "2.0.1"}
+
+
+def test_execute_trial_respects_gpu_index_and_resolves_digest_before_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir(parents=True)
+    (workspace / "train.py").write_text("print('METRIC=0.5')\n", encoding="utf-8")
+
+    events: list[str] = []
+    seen_gpu_index: int | None = None
+
+    def fake_digest(_img: str) -> str:
+        events.append("digest")
+        return "python@sha256:1234"
+
+    def fake_meta(_img: str, image_digest: str | None = None) -> tuple[str, dict[str, str]]:
+        events.append("meta")
+        return "3.12.8", {}
+
+    def fake_sandbox(spec: dict[str, Any], cancel_event: Any = None) -> dict[str, Any]:
+        nonlocal seen_gpu_index
+        events.append("run")
+        seen_gpu_index = spec["gpu_index"]
+        return {
+            "exit_code": 0,
+            "timed_out": False,
+            "metric": 0.5,
+            "stdout_path": str(workspace / "outputs" / "trial.stdout.log"),
+            "artifacts": [],
+            "duration_s": 2.0,
+        }
+
+    monkeypatch.setattr("Engine.executor.inspect_image_digest", fake_digest)
+    monkeypatch.setattr("Engine.executor.inspect_runtime_metadata", fake_meta)
+    monkeypatch.setattr("Engine.executor.run_in_sandbox", fake_sandbox)
+
+    hardware: HardwareInfo = {
+        "cpu_cores": 8,
+        "ram_gb": 32.0,
+        "gpus": [
+            {"index": 0, "name": "GPU-0", "vram_gb": 16.0},
+            {"index": 1, "name": "GPU-1", "vram_gb": 16.0},
+        ],
+    }
+    res = execute_trial(
+        {
+            "trial_id": "t-2",
+            "attempt": 1,
+            "image": "python:3.12-slim",
+            "requirements": {"requires_gpu": True},
+        },
+        workspace,
+        hardware,
+        gpu_index=1,
+    )
+    assert res.ok is True
+    assert events == ["digest", "meta", "run"]
+    assert seen_gpu_index == 1
+    assert res.bundle is not None
+    assert res.bundle["hardware"]["gpu"] == "GPU-1"
