@@ -145,7 +145,7 @@ Mission: the worker never trusts submitted code with the host, and the product i
 | B9 | Wire the sandbox into the worker | The worker runs every trial only through the sandbox; no `subprocess` of submitted code on the host | `worker-engineer` | B8 | done |
 | B10 | Reproducibility bundle | The worker captures every field in `Contract.md` section 10 and sends it with the result | `worker-engineer` | B9 | done |
 | B11 | Signed upload | The worker uploads artifacts through signed URLs; an upload failure reports `FAILED`, never `SUCCEEDED` | `worker-engineer` | A17 | todo |
-| B12 | TPE strategy | Optuna TPE behind `SearchStrategy`, server side; tests with a toy objective show it beats random on average | `search-engineer` | B4 | todo |
+| B12 | TPE strategy | Optuna TPE behind `SearchStrategy`, server side; tests with a toy objective show it beats random on average | `search-engineer` | B4 | done |
 | B13 | Live trial view | The study detail page updates from the stream; result comparison chart; loading, empty and error states | `frontend-engineer` | A13 | todo |
 | B14 | Remove the old UI | `Frontend/` (Flet) removed once the web app covers submit, list and detail | `frontend-engineer` | B13 | todo |
 
