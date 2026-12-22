@@ -57,10 +57,21 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      rabbitmq:
+        # Throwaway broker with its built-in local account, reachable only from this job.
+        image: rabbitmq:4-management
+        ports: ["5672:5672", "15672:15672"]
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q check_port_connectivity"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 30
     env:
       PGHOST: localhost
       PGUSER: postgres
       TEST_DATABASE_URL: postgresql://postgres@localhost:5432/postgres
+      TEST_AMQP_URL: amqp://localhost:5672/%2F
+      TEST_RABBITMQ_API: http://localhost:15672
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2  # no moving major tag upstream

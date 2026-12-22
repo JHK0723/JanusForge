@@ -22,6 +22,7 @@ TABLES = {
     "outbox",
     "events",
     "usage_ledger",
+    "event_receipts",
 }
 
 
