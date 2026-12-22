@@ -53,6 +53,7 @@ Only Person A writes migrations. Person B never reads or writes tables directly;
 | `workers` | Registered machines and declared hardware |
 | `outbox` | Events written with each state change |
 | `events` | Append-only audit log |
+| `event_receipts` | Which consumer has handled which event (dedupe) |
 | `usage_ledger` | Usage entries against caps, unique on (trial_id, attempt, reason) |
 
 Every row except `teams` carries a `team_id`; row-level security restricts rows to the caller's team. There are no credits or balances anywhere.

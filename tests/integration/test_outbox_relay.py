@@ -21,7 +21,7 @@ from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
 from Backend.api.worker_api import make_pool
-from Backend.events.consumer import Event, parse_event, process_once
+from Backend.events.event import Event, parse_event, process_once
 from Backend.events.outbox import write_outbox
 from Backend.events.relay import publish_pending
 

@@ -1,105 +1,94 @@
-"""Idempotent RabbitMQ consumer (A10). A11 and A16 plug their handlers in here.
-
-``process_once`` stores a receipt (consumer, event_id) in the same transaction
-as the handler's work. A redelivered event finds the receipt and does nothing;
-a handler that fails rolls its receipt back, so the event can be tried again.
+"""One RabbitMQ consumer: idempotent (A10), with capped retries (A11).
 
 What happens to a message:
 - handled, or a duplicate: acknowledged after the commit;
-- unreadable, or the handler raised: rejected to ``<queue>.dead`` (A11 adds
-  capped retries in between);
+- the handler raised: a copy waits in a retry queue (5 s, 30 s, then 2 min) and
+  comes back to this queue; after the last retry it goes to ``<queue>.dead``;
+- not a valid event: straight to ``<queue>.dead``;
 - database unreachable: not acknowledged. The consumer waits for the database
   and the broker delivers the message again.
+
+The copy is confirmed by the broker before the original is acknowledged, so a
+crash in between can duplicate a message but not lose it.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from typing import Any
-from uuid import UUID
 
+import pika
 import psycopg
+from pika.adapters.blocking_connection import BlockingChannel
 from psycopg import Connection
 from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
-from Backend.events.broker import connect, run_with_reconnect
+from Backend.events.broker import DEAD_EXCHANGE, connect, run_with_reconnect
+from Backend.events.event import BadEventError, Handler, parse_event, process_once
 
 log = logging.getLogger(__name__)
 
 PREFETCH = 10
 STOP_CHECK_SECONDS = 1.0
 
-
-class BadEventError(Exception):
-    """The message is not a valid envelope; delivering it again cannot help."""
+ATTEMPT_HEADER = "x-janus-attempt"
+ERROR_HEADER = "x-janus-error"
 
 
 @dataclass(frozen=True)
-class Event:
-    """The envelope of Contract.md section 11."""
+class RetryStep:
+    """A retry exchange in definitions.json and how long a message waits there."""
 
-    event_id: UUID
-    type: str
-    occurred_at: str
-    request_id: str
-    team_id: UUID
-    study_id: UUID | None
-    trial_id: UUID | None
-    attempt: int | None
-    payload: dict[str, Any]
+    exchange: str
+    delay_s: float
 
 
-# Does the work of one event inside the given transaction. It must not commit.
-Handler = Callable[[Connection[DictRow], Event], None]
+RETRY_STEPS = (
+    RetryStep("janus.retry.5s", 5),
+    RetryStep("janus.retry.30s", 30),
+    RetryStep("janus.retry.2m", 120),
+)
 
 
-def parse_event(body: bytes) -> Event:
-    try:
-        raw = json.loads(body)
-        payload = raw["payload"]
-        attempt = raw["attempt"]
-        if not isinstance(payload, dict):
-            raise TypeError("payload must be an object")
-        if attempt is not None and type(attempt) is not int:
-            raise TypeError("attempt must be an integer")
-        return Event(
-            event_id=UUID(raw["event_id"]),
-            type=str(raw["type"]),
-            occurred_at=str(raw["occurred_at"]),
-            request_id=str(raw["request_id"]),
-            team_id=UUID(raw["team_id"]),
-            study_id=UUID(raw["study_id"]) if raw["study_id"] else None,
-            trial_id=UUID(raw["trial_id"]) if raw["trial_id"] else None,
-            attempt=attempt,
-            payload=payload,
-        )
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise BadEventError(f"not a valid event envelope: {type(exc).__name__}") from exc
+def attempt_of(properties: pika.BasicProperties) -> int:
+    value = (properties.headers or {}).get(ATTEMPT_HEADER)
+    return value if type(value) is int and value > 0 else 1
 
 
-def process_once(
-    pool: ConnectionPool[Connection[DictRow]], consumer: str, event: Event, handler: Handler
+def forward_failed(
+    channel: BlockingChannel,
+    queue: str,
+    properties: pika.BasicProperties,
+    body: bytes,
+    error: Exception,
+    retry_steps: Sequence[RetryStep] = RETRY_STEPS,
 ) -> bool:
-    """Handle the event unless this consumer already did; returns whether it ran.
-
-    Two deliveries at the same time are safe: the second insert waits for the
-    first transaction, then sees its receipt (or runs, if the first failed).
-    """
-    with pool.connection() as conn:
-        receipt = conn.execute(
-            "insert into event_receipts (consumer, event_id, team_id) values (%s, %s, %s) "
-            "on conflict do nothing returning event_id",
-            (consumer, event.event_id, event.team_id),
-        ).fetchone()
-        if receipt is None:
-            return False
-        handler(conn, event)
-    return True
+    """Send a copy to the next retry step or the dead-letter queue; returns True if dead."""
+    attempt = attempt_of(properties)
+    dead = isinstance(error, BadEventError) or attempt > len(retry_steps)
+    step = None if dead else retry_steps[attempt - 1]
+    channel.basic_publish(
+        exchange=step.exchange if step else DEAD_EXCHANGE,
+        # The retry queue hands the message to the queue its routing key names.
+        routing_key=queue,
+        body=body,
+        properties=pika.BasicProperties(
+            content_type=properties.content_type,
+            delivery_mode=2,
+            message_id=properties.message_id,
+            type=properties.type,
+            expiration=str(int(step.delay_s * 1000)) if step else None,
+            headers={
+                ATTEMPT_HEADER: attempt if dead else attempt + 1,
+                ERROR_HEADER: type(error).__name__,
+            },
+        ),
+        mandatory=True,
+    )
+    return dead
 
 
 def run_consumer(
@@ -108,6 +97,8 @@ def run_consumer(
     queue: str,
     handler: Handler,
     stop: threading.Event,
+    *,
+    retry_steps: Sequence[RetryStep] = RETRY_STEPS,
 ) -> None:
     """Consume ``queue`` until ``stop`` is set. The queue's name is the consumer's name."""
 
@@ -119,22 +110,33 @@ def run_consumer(
         connection = connect(amqp_url)
         try:
             channel = connection.channel()
+            channel.confirm_delivery()
             channel.basic_qos(prefetch_count=PREFETCH)
-            working()
-            for method, _, body in channel.consume(queue, inactivity_timeout=STOP_CHECK_SECONDS):
+            for method, properties, body in channel.consume(
+                queue, inactivity_timeout=STOP_CHECK_SECONDS
+            ):
                 if stop.is_set():
                     break
-                if method is None or method.delivery_tag is None or body is None:
+                working()
+                if method is None or method.delivery_tag is None:
+                    continue
+                if properties is None or body is None:
                     continue
                 try:
                     process_once(pool, queue, parse_event(body), handler)
                 except psycopg.OperationalError:
                     raise
-                except Exception:
-                    log.exception("event dead-lettered", extra={"queue": queue})
-                    channel.basic_reject(method.delivery_tag, requeue=False)
-                else:
-                    channel.basic_ack(method.delivery_tag)
+                except Exception as exc:
+                    dead = forward_failed(channel, queue, properties, body, exc, retry_steps)
+                    log.exception(
+                        "event dead-lettered" if dead else "event will be retried",
+                        extra={
+                            "queue": queue,
+                            "event_id": properties.message_id,
+                            "delivery_attempt": attempt_of(properties),
+                        },
+                    )
+                channel.basic_ack(method.delivery_tag)
         finally:
             if connection.is_open:
                 connection.close()  # unacknowledged messages go back to the queue

@@ -1,32 +1,53 @@
-"""Handlers that react to events (Contract.md section 11).
+"""The handlers that react to events (Contract.md section 11).
 
-With ``EVENTS_MODE=inline`` (the default until the RabbitMQ consumers of A11
-exist) the API calls these itself after the committing transaction.
-With ``EVENTS_MODE=rabbitmq`` the strategy consumer will call the same function.
-Handlers work from database state, so running one twice changes nothing.
+Both events modes run the same ones: with ``EVENTS_MODE=rabbitmq`` each consumer
+reads the queue of its name (``consumers.py``); with ``inline`` the API runs them
+from the outbox (``inline.py``). A handler works inside the given transaction,
+together with the event's receipt, and must not commit.
 """
 
 from __future__ import annotations
 
-import logging
-from uuid import UUID
-
 from psycopg import Connection
 from psycopg.rows import DictRow
-from psycopg_pool import ConnectionPool
+from psycopg.types.json import Jsonb
 
+from Backend.events.event import BadEventError, Event, Handler
 from Backend.studies.proposals import top_up_trials
 
-log = logging.getLogger(__name__)
+
+def record_event(conn: Connection[DictRow], event: Event) -> None:
+    """``results``: add the event to the audit log."""
+    conn.execute(
+        """
+        insert into events (event_id, team_id, type, study_id, trial_id, attempt,
+                            worker_id, request_id, payload, occurred_at)
+        values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        on conflict (event_id) do nothing
+        """,
+        (
+            event.event_id,
+            event.team_id,
+            event.type,
+            event.study_id,
+            event.trial_id,
+            event.attempt,
+            event.payload.get("worker_id"),
+            event.request_id,
+            Jsonb(event.payload),
+            event.occurred_at,
+        ),
+    )
 
 
-def on_trial_finished(
-    pool: ConnectionPool[Connection[DictRow]], study_id: UUID, request_id: str = ""
-) -> None:
-    """A trial of the study finished: propose its next trials, or finish the study."""
-    try:
-        with pool.connection() as conn:
-            top_up_trials(conn, study_id, request_id=request_id)
-    except Exception:
-        # The next finished trial of the study runs this again; A11 adds retries.
-        log.exception("proposing trials failed", extra={"study_id": str(study_id)})
+def propose_trials(conn: Connection[DictRow], event: Event) -> None:
+    """``strategy``: a trial finished, so propose the next ones or finish the study."""
+    if event.study_id is None:
+        raise BadEventError("trial.finished without a study_id")
+    top_up_trials(conn, event.study_id, request_id=event.request_id)
+
+
+# Event type -> consumer name -> handler. The ledger consumer arrives with A16.
+HANDLERS: dict[str, dict[str, Handler]] = {
+    "trial.finished": {"results": record_event, "strategy": propose_trials},
+}

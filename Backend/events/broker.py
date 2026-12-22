@@ -18,15 +18,9 @@ import pika
 log = logging.getLogger(__name__)
 
 EXCHANGE = "janus.events"
+DEAD_EXCHANGE = "janus.dead"
 RETRY_MIN_SECONDS = 1.0
 RETRY_MAX_SECONDS = 30.0
-
-
-def amqp_url_from_env() -> str:
-    url = os.environ.get("AMQP_URL")
-    if not url:
-        raise RuntimeError("AMQP_URL is not set")
-    return url
 
 
 def connect(amqp_url: str) -> pika.BlockingConnection:
@@ -69,3 +63,15 @@ def stop_on_signals() -> threading.Event:
     for sig in (signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, lambda *_: stop.set())
     return stop
+
+
+def run_service(service: Callable[[str, str, threading.Event], None]) -> None:
+    """Start a service process: check its settings, then run it until SIGTERM or SIGINT."""
+    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
+    logging.getLogger("pika").setLevel(logging.CRITICAL)  # run_with_reconnect reports errors
+    if os.environ.get("EVENTS_MODE", "inline") != "rabbitmq":
+        raise SystemExit("this service only runs with EVENTS_MODE=rabbitmq")
+    settings = [os.environ.get(name, "") for name in ("DATABASE_URL", "AMQP_URL")]
+    if not all(settings):
+        raise SystemExit("DATABASE_URL and AMQP_URL must be set")
+    service(settings[0], settings[1], stop_on_signals())

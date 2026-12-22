@@ -90,12 +90,13 @@ def create_app(
             events_inline=mode == "inline",
         )
         app.state.jwt_secret = jwt_secret or os.environ.get("SUPABASE_JWT_SECRET")
-        # A9: requeue or fail expired leases. None turns it off (tests drive it).
+        # Inline mode: reap expired leases (A9) and dispatch pending events (A11) on a
+        # timer. With rabbitmq the consumers service does both. None turns it off.
         reaper = (
             asyncio.create_task(
-                run_reaper(pool, interval_s=reaper_interval_seconds, inline_events=mode == "inline")
+                run_reaper(pool, interval_s=reaper_interval_seconds, inline_events=True)
             )
-            if reaper_interval_seconds
+            if reaper_interval_seconds and mode == "inline"
             else None
         )
         try:

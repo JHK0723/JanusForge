@@ -4,11 +4,10 @@
 does the work in one transaction: requeue or fail each expired lease and write
 its outbox event. This module calls it.
 
-The API runs the timer in both events modes. Several reapers are safe: the SQL
-function locks rows with SKIP LOCKED, so two runs never reap the same trial.
-With ``EVENTS_MODE=inline`` the API also runs the strategy handler for every
-study that lost a trial for good, as it does after a stored result; with
-``rabbitmq`` the strategy consumer (A11) does that from the trial.finished event.
+With ``EVENTS_MODE=inline`` the API runs the timer; with ``rabbitmq`` the
+consumers service does. Several reapers are safe: the SQL function locks rows
+with SKIP LOCKED, so two runs never reap the same trial. In inline mode the same
+timer then dispatches every pending event, including those the reaper wrote.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 from starlette.concurrency import run_in_threadpool
 
-from Backend.events.handlers import on_trial_finished
+from Backend.events.inline import dispatch_pending
 
 log = logging.getLogger(__name__)
 
@@ -64,11 +63,11 @@ def reap_and_handle(pool: ConnectionPool[Connection[DictRow]], *, inline_events:
     while True:
         reaped = reap_once(pool)
         total += len(reaped)
-        if inline_events:
-            for study_id in {r.study_id for r in reaped if r.outcome == "failed"}:
-                on_trial_finished(pool, study_id, request_id="")
         if len(reaped) < REAP_BATCH:
-            return total
+            break
+    if inline_events:
+        dispatch_pending(pool)
+    return total
 
 
 async def run_reaper(

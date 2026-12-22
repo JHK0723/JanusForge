@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from collections.abc import Callable
 
@@ -28,10 +27,9 @@ from psycopg_pool import ConnectionPool
 from Backend.api.worker_api import make_pool
 from Backend.events.broker import (
     EXCHANGE,
-    amqp_url_from_env,
     connect,
+    run_service,
     run_with_reconnect,
-    stop_on_signals,
 )
 
 log = logging.getLogger(__name__)
@@ -140,16 +138,11 @@ def run_relay(
 
 
 def main() -> None:
-    logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO"))
-    logging.getLogger("pika").setLevel(logging.CRITICAL)  # run_with_reconnect reports errors
-    database_url = os.environ.get("DATABASE_URL")
-    if not database_url:
-        raise SystemExit("DATABASE_URL is not set")
-    if os.environ.get("EVENTS_MODE", "inline") != "rabbitmq":
-        raise SystemExit("the relay only runs with EVENTS_MODE=rabbitmq")
-    stop = stop_on_signals()
-    with make_pool(database_url) as pool:
-        run_relay(pool, amqp_url_from_env(), stop)
+    def service(database_url: str, amqp_url: str, stop: threading.Event) -> None:
+        with make_pool(database_url) as pool:
+            run_relay(pool, amqp_url, stop)
+
+    run_service(service)
 
 
 if __name__ == "__main__":
