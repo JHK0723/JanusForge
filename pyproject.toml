@@ -1,3 +1,7 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
 [project]
 name = "janusforge"
 version = "0.1.0"
@@ -24,8 +28,11 @@ dev = [
     "types-psutil",
 ]
 
-[tool.uv]
-package = false
+[project.scripts]
+janus-worker = "Engine.main:main"
+
+[tool.setuptools.packages.find]
+include = ["Engine*", "sandbox*"]
 
 # ---------------------------------------------------------------------------
 # Ruff. The legacy demo code below is excluded until it is replaced
