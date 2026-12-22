@@ -6,20 +6,33 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+_MAX_FLOAT_MAGNITUDE = 1e100
+_MAX_INT_MAGNITUDE = 10**18
+
 
 def _require_float(value: Any, param: str, field: str) -> float:
     if isinstance(value, bool) or not isinstance(value, int | float):
         raise ValueError(f"Parameter {param!r}: {field} must be a number, got {value!r}")
-    num = float(value)
+    try:
+        num = float(value)
+    except OverflowError as exc:
+        raise ValueError(
+            f"Parameter {param!r}: {field} overflows float range, got {value!r}"
+        ) from exc
     if not math.isfinite(num):
         raise ValueError(f"Parameter {param!r}: {field} must be finite, got {value!r}")
+    if abs(num) > _MAX_FLOAT_MAGNITUDE:
+        raise ValueError(f"Parameter {param!r}: {field} magnitude exceeds {_MAX_FLOAT_MAGNITUDE:g}")
     return num
 
 
 def _require_int(value: Any, param: str, field: str) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         raise ValueError(f"Parameter {param!r}: {field} must be an int, got {value!r}")
-    return int(value)
+    num = int(value)
+    if abs(num) > _MAX_INT_MAGNITUDE:
+        raise ValueError(f"Parameter {param!r}: {field} magnitude exceeds {_MAX_INT_MAGNITUDE}")
+    return num
 
 
 def _require_log_flag(spec: Mapping[str, Any], param: str) -> bool:
@@ -38,6 +51,12 @@ def _validate_float_spec(name: str, spec: Mapping[str, Any]) -> None:
     high = _require_float(spec["high"], name, "high")
     if low > high:
         raise ValueError(f"Parameter {name!r}: low ({low}) > high ({high})")
+    try:
+        span = high - low
+    except OverflowError as exc:
+        raise ValueError(f"Parameter {name!r}: range overflows float") from exc
+    if not math.isfinite(span):
+        raise ValueError(f"Parameter {name!r}: range must be finite")
 
     is_log = _require_log_flag(spec, name)
     step = spec.get("step")
@@ -45,6 +64,11 @@ def _validate_float_spec(name: str, spec: Mapping[str, Any]) -> None:
     if is_log:
         if low <= 0:
             raise ValueError(f"Parameter {name!r}: log scale requires low > 0")
+        try:
+            math.log(low)
+            math.log(high)
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(f"Parameter {name!r}: invalid log bounds") from exc
         if step is not None:
             raise ValueError(f"Parameter {name!r}: step is not supported with log=True")
     elif step is not None:

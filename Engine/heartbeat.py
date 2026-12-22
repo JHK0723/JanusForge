@@ -32,7 +32,7 @@ def compute_heartbeat_interval(
     current = now or datetime.now(UTC)
     remaining_s = (parsed - current).total_seconds()
     if remaining_s <= 0:
-        return max_interval_s
+        return min_interval_s
     return max(min_interval_s, min(max_interval_s, remaining_s / 3.0))
 
 

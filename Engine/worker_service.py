@@ -102,6 +102,8 @@ class WorkerService:
         self.stop_event = threading.Event()
         self.state_lock = threading.Lock()
         self._last_worker_hb = 0.0
+        self._docker_down_logged = False
+        self._last_poll_waited = False
         self.state: dict[str, Any] = {
             "running": False,
             "worker_id": self.worker_id,
@@ -330,19 +332,27 @@ class WorkerService:
     def run_once(self, *, claim_wait_s: int = 20) -> bool:
         """Run one claim-and-execute cycle. Returns True if a trial was claimed."""
         if self.executor is execute_trial and not is_docker_available():
-            logger.error("Docker daemon is unavailable; skipping trial claim")
+            self._last_poll_waited = False
+            if not self._docker_down_logged:
+                logger.error("Docker daemon is unavailable; skipping trial claim")
+                self._docker_down_logged = True
             self._set_state(
                 phase="ERROR",
                 message="Docker daemon unavailable; waiting before claiming",
             )
             return False
+        if self._docker_down_logged:
+            logger.info("Docker daemon is available again")
+            self._docker_down_logged = False
         wait_s = max(0, min(_MAX_CLAIM_WAIT_S, claim_wait_s))
         self._maybe_send_worker_heartbeat(slots_free=self.slots)
         assignment = self.client.claim_trial(slots_free=self.slots, wait=wait_s)
         if assignment is None:
+            self._last_poll_waited = wait_s > 0
             self._set_state(phase="IDLE", message="No queued trials")
             return False
 
+        self._last_poll_waited = False
         self._maybe_send_worker_heartbeat(slots_free=max(0, self.slots - 1))
         self._process_trial(assignment)
         self._maybe_send_worker_heartbeat(slots_free=self.slots)
@@ -378,8 +388,9 @@ class WorkerService:
                     consecutive_empty = 0
                 else:
                     consecutive_empty += 1
-                    delay = compute_idle_backoff(consecutive_empty)
-                    self.stop_event.wait(delay)
+                    if not self._last_poll_waited:
+                        delay = compute_idle_backoff(consecutive_empty)
+                        self.stop_event.wait(delay)
             except Exception as exc:
                 consecutive_errors += 1
                 logger.exception("Worker loop error: %s", exc)
